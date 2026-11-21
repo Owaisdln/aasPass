@@ -16,6 +16,7 @@ let accessToken: string | null = null;
 export const setApiAccessToken = (token: string | null) => {
   accessToken = token;
 };
+export const getApiAccessToken = () => accessToken;
 
 /** True when the app can talk to the real backend. */
 export const isBackendConfigured = () => Boolean(getBaseUrl() && accessToken);
@@ -31,10 +32,11 @@ export class ApiError extends Error {
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const baseUrl = getBaseUrl();
   if (!baseUrl) throw new ApiError(0, "Backend URL not configured");
+  const isMultipart = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(!isMultipart ? { "Content-Type": "application/json" } : {}),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...init?.headers,
     },

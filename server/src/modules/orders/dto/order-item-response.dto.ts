@@ -1,4 +1,5 @@
 import { FulfillmentStatus } from '@prisma/client';
+import { OrderItemReplacementResponseDto } from './order-item-replacement-response.dto';
 
 export class OrderItemResponseDto {
   id: string;
@@ -17,6 +18,8 @@ export class OrderItemResponseDto {
   subtotal: number;
 
   fulfillmentStatus: FulfillmentStatus;
+
+  replacements: OrderItemReplacementResponseDto[];
 
   createdAt: Date;
   updatedAt: Date;

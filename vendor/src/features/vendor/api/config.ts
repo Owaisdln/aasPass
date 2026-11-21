@@ -25,8 +25,10 @@ const STORAGE_KEY = "aaspass.vendor.connection.v1";
 const envValue = (value: string | undefined) => (value ?? "").trim();
 const normalizeApiUrl = (url: string) => {
   const trimmed = url.trim().replace(/\/$/, "");
-  if (Platform.OS !== "android") return trimmed;
-  return trimmed.replace("localhost", "10.0.2.2").replace("127.0.0.1", "10.0.2.2");
+  if (Platform.OS === "android")
+    return trimmed.replace("localhost", "10.0.2.2").replace("127.0.0.1", "10.0.2.2");
+  if (Platform.OS === "web") return trimmed.replace("://localhost", "://127.0.0.1");
+  return trimmed;
 };
 
 const envConnection = (): Connection => ({

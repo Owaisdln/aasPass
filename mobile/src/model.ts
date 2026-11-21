@@ -6,10 +6,31 @@ import { colors } from "./theme";
 
 export type Category = string;
 
+export const normalizeCategoryName = (category: string): string => {
+  const normalized = category.trim().toLowerCase();
+  if (/\b(fruit|fruits|vegetable|vegetables|veggies)\b/.test(normalized)) {
+    return "Fruits & Vegetables";
+  }
+  if (/\b(dairy|milk|egg|eggs|breakfast|bakery|bread)\b/.test(normalized)) {
+    return "Dairy, Bread & Eggs";
+  }
+  if (/\b(snack|snacks|beverage|beverages|drink|drinks)\b/.test(normalized)) {
+    return "Snacks & Drinks";
+  }
+  if (/\b(staple|staples|grain|grains)\b/.test(normalized)) {
+    return "Staples";
+  }
+  return category.trim();
+};
+
 export const MAX_PRODUCT_QUANTITY = 5;
 
 export const categoryColors: Record<string, { bg: string; text: string }> = {
   "Fruits & Veggies": { bg: colors.freshSoft, text: colors.freshText },
+  "Fruits & Vegetables": { bg: colors.freshSoft, text: colors.freshText },
+  "Dairy, Bread & Eggs": { bg: "#F5EBDD", text: "#785B37" },
+  "Snacks & Drinks": { bg: "#FCE9D6", text: "#A65B18" },
+  Staples: { bg: "#F1EADB", text: "#795E32" },
   Dairy: { bg: colors.dairySoft, text: colors.dairyText },
   Bakery: { bg: colors.dailySoft, text: colors.dailyText },
   Snacks: { bg: colors.snackSoft, text: colors.snackText },
@@ -150,6 +171,8 @@ export type OrderItemReplacement = {
   replacementProductId: string;
   quantity: number;
   replacementPriceSnapshot: number;
+  replacementNameSnapshot?: string | undefined;
+  replacementUnitSnapshot?: string | undefined;
   merchantReason: string;
   status: ReplacementStatus;
   requestedAt: string;

@@ -1,10 +1,12 @@
 // One adapter per backend capability. Live sessions call the real aasPass API;
 // sample-store sessions read and write an in-memory copy of the demo data.
 import * as demo from "../demo-data";
+import { io } from "socket.io-client";
 import type {
   AdjustInventoryInput,
   Category,
   CreateInventoryInput,
+  CreateMasterProductInput,
   CreateStoreInput,
   CreateStoreProductInput,
   DeliverySettings,
@@ -13,6 +15,8 @@ import type {
   MasterProduct,
   Order,
   OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
   Store,
   StoreHour,
   StoreHourInput,
@@ -23,18 +27,161 @@ import type {
   UpdateStoreProductInput,
 } from "../model";
 import { applyStockChange, nextOrderStatuses, validatePrice } from "../rules";
-import { isLive } from "../session";
-import { apiFetch } from "./client";
+import { isLive, useSession } from "../session";
+import { apiFetch, getApiAccessToken } from "./client";
+import { getConnection, onConnectionChange } from "./config";
+
+type BackendOrderResponse = {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod | null;
+  fulfillmentType: "DELIVERY" | "PICKUP";
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  deliveryFee: number;
+  totalAmount: number;
+  deliveryReceiverName: string;
+  deliveryPhone: string;
+  deliveryHouseNo: string;
+  deliveryStreet: string;
+  deliveryArea: string;
+  deliveryLandmark: string | null;
+  deliveryCity: string;
+  deliveryPincode: string;
+  deliveryInstructions: string | null;
+  placedAt: string;
+  items: {
+    id: string;
+    storeProductId: string;
+    quantity: number;
+    productNameSnapshot: string;
+    unitSnapshot: string;
+    mrpSnapshot: number;
+    sellingPriceSnapshot: number;
+    subtotal: number;
+    fulfillmentStatus: NonNullable<Order["items"][number]["fulfillmentStatus"]>;
+    replacements: NonNullable<Order["items"][number]["replacements"]>;
+  }[];
+};
+
+const mapBackendOrder = (order: BackendOrderResponse): Order => ({
+  id: order.id,
+  orderNumber: order.orderNumber,
+  status: order.status,
+  paymentStatus: order.paymentStatus,
+  paymentMethod: order.paymentMethod,
+  fulfillmentType: order.fulfillmentType,
+  subtotal: order.subtotal,
+  discountAmount: order.discountAmount,
+  taxAmount: order.taxAmount,
+  deliveryFee: order.deliveryFee,
+  totalAmount: order.totalAmount,
+  deliveryReceiverName: order.deliveryReceiverName,
+  deliveryPhone: order.deliveryPhone,
+  deliveryHouseNo: order.deliveryHouseNo,
+  deliveryStreet: order.deliveryStreet,
+  deliveryArea: order.deliveryArea,
+  deliveryLandmark: order.deliveryLandmark,
+  deliveryCity: order.deliveryCity,
+  deliveryPincode: order.deliveryPincode,
+  deliveryInstructions: order.deliveryInstructions,
+  placedAt: order.placedAt,
+  items: order.items.map((item) => ({
+    id: item.id,
+    storeProductId: item.storeProductId,
+    quantity: item.quantity,
+    productNameSnapshot: item.productNameSnapshot,
+    unitSnapshot: item.unitSnapshot,
+    mrpSnapshot: item.mrpSnapshot,
+    sellingPriceSnapshot: item.sellingPriceSnapshot,
+    subtotal: item.subtotal,
+    fulfillmentStatus: item.fulfillmentStatus,
+    replacements: item.replacements,
+  })),
+});
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-const db = {
-  store: clone(demo.demoStore) as Store | null,
+type DemoDatabase = {
+  store: Store | null;
+  hours: StoreHour[];
+  delivery: DeliverySettings;
+  masterProducts: MasterProduct[];
+  products: StoreProduct[];
+  inventory: Inventory[];
+  transactions: InventoryTransaction[];
+  orders: Order[];
+};
+const DEFAULT_DEMO_SHOP_ID = "sharma-fresh";
+const createDemoDatabase = (shop: demo.DemoVendorShop): DemoDatabase => ({
+  store: clone(shop.store),
   hours: clone(demo.demoHours),
   delivery: clone(demo.demoDelivery),
-  products: clone(demo.demoStoreProducts),
+  masterProducts: clone(demo.demoMasterProducts),
+  products: clone(demo.demoStoreProducts).map((product) => ({
+    ...product,
+    storeId: shop.store.id,
+  })),
   inventory: clone(demo.demoInventory),
   transactions: clone(demo.demoTransactions),
   orders: clone(demo.demoOrders),
+});
+const demoDatabases = new Map(
+  demo.demoVendorShops.map((shop) => [shop.id, createDemoDatabase(shop)]),
+);
+const getDemoDatabase = () => {
+  const session = useSession.getState().session;
+  const shopId =
+    session?.mode === "demo" ? (session.demoShopId ?? DEFAULT_DEMO_SHOP_ID) : DEFAULT_DEMO_SHOP_ID;
+  const database = demoDatabases.get(shopId);
+  if (!database) throw new Error(`Unknown sample shop: ${shopId}`);
+  return database;
+};
+const db = {
+  get store() {
+    return getDemoDatabase().store;
+  },
+  set store(value: Store | null) {
+    getDemoDatabase().store = value;
+  },
+  get hours() {
+    return getDemoDatabase().hours;
+  },
+  set hours(value: StoreHour[]) {
+    getDemoDatabase().hours = value;
+  },
+  get delivery() {
+    return getDemoDatabase().delivery;
+  },
+  set delivery(value: DeliverySettings) {
+    getDemoDatabase().delivery = value;
+  },
+  get masterProducts() {
+    return getDemoDatabase().masterProducts;
+  },
+  get products() {
+    return getDemoDatabase().products;
+  },
+  set products(value: StoreProduct[]) {
+    getDemoDatabase().products = value;
+  },
+  get inventory() {
+    return getDemoDatabase().inventory;
+  },
+  set inventory(value: Inventory[]) {
+    getDemoDatabase().inventory = value;
+  },
+  get transactions() {
+    return getDemoDatabase().transactions;
+  },
+  set transactions(value: InventoryTransaction[]) {
+    getDemoDatabase().transactions = value;
+  },
+  get orders() {
+    return getDemoDatabase().orders;
+  },
 };
 const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(clone(v)), 150));
 const uid = (p: string) => `${p}-${Math.random().toString(36).slice(2, 9)}`;
@@ -66,6 +213,40 @@ export const createStore = async (input: CreateStoreInput): Promise<Store> => {
 export const updateStore = async (input: UpdateStoreInput): Promise<Store> => {
   if (isLive()) return apiFetch<Store>("/stores/me", { method: "PATCH", body: body(input) });
   db.store = { ...(db.store as Store), ...input, updatedAt: stamp() };
+  return wait(db.store);
+};
+
+export const setStoreActive = async (isActive: boolean): Promise<Store> => {
+  if (isLive())
+    return apiFetch<Store>("/stores/me/availability", {
+      method: "PATCH",
+      body: body({ isActive }),
+    });
+  if (!db.store) throw new Error("Create your store first.");
+  if (db.store.status === "SUSPENDED" || db.store.status === "CLOSED")
+    throw new Error("Suspended or permanently closed stores cannot be activated by their owner.");
+  if (isActive && db.store.verificationStatus === "REJECTED")
+    throw new Error("Stores with rejected verification cannot be activated.");
+  if (!isActive && db.store.status === "PENDING")
+    throw new Error("The store is not live yet. Activate it before setting it inactive.");
+  db.store = {
+    ...db.store,
+    status: isActive ? "ACTIVE" : "TEMPORARILY_CLOSED",
+    updatedAt: stamp(),
+  };
+  return wait(db.store);
+};
+
+export const setStoreOpen = async (isOpen: boolean): Promise<Store> => {
+  if (isLive())
+    return apiFetch<Store>("/stores/me/open-status", {
+      method: "PATCH",
+      body: body({ isOpen }),
+    });
+  if (!db.store) throw new Error("Create your store first.");
+  if (isOpen && (db.store.status !== "ACTIVE" || db.store.verificationStatus === "REJECTED"))
+    throw new Error("Only active stores without rejected verification can be opened.");
+  db.store = { ...db.store, isOpen, updatedAt: stamp() };
   return wait(db.store);
 };
 
@@ -105,9 +286,46 @@ export const updateDelivery = async (
   return wait(db.delivery);
 };
 
-// ---------------- Catalog (read-only for vendors) ----------------
+// ---------------- Catalog (/catalog) ----------------
 export const getMasterProducts = async (): Promise<MasterProduct[]> =>
-  isLive() ? apiFetch("/catalog/master-products") : wait(demo.demoMasterProducts);
+  isLive() ? apiFetch("/catalog/master-products") : wait(db.masterProducts);
+export const createMasterProduct = async (
+  input: CreateMasterProductInput,
+): Promise<MasterProduct> => {
+  const productInput = {
+    ...input,
+    name: input.name.trim(),
+    sku: input.sku.trim(),
+    description: input.description?.trim() || null,
+    barcode: input.barcode?.trim() || null,
+    hsnCode: input.hsnCode?.trim() || null,
+  };
+  if (isLive())
+    return apiFetch("/catalog/master-products", {
+      method: "POST",
+      body: body(productInput),
+    });
+
+  if (db.masterProducts.some((product) => product.sku === productInput.sku))
+    throw new Error("A catalogue product with this SKU already exists.");
+  const product: MasterProduct = {
+    ...productInput,
+    id: uid("mp"),
+    brandId: productInput.brandId ?? null,
+    slug:
+      productInput.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || uid("product"),
+    gstRate: productInput.gstRate.toFixed(2),
+    unitValue: productInput.unitValue.toFixed(2),
+    isVeg: productInput.isVeg ?? null,
+    isFeatured: productInput.isFeatured ?? false,
+    status: "ACTIVE",
+  };
+  db.masterProducts.push(product);
+  return wait(product);
+};
 export const getCategories = async (): Promise<Category[]> =>
   isLive() ? apiFetch("/catalog/categories") : wait(demo.demoCategories);
 export const getUnits = async (): Promise<Unit[]> =>
@@ -161,6 +379,57 @@ export const updateStoreProduct = async (
   });
   return wait(current);
 };
+
+export type ProductImageFile = {
+  uri: string;
+  fileName?: string | null | undefined;
+  file?: Blob;
+};
+
+export const uploadStoreProductImage = async (
+  id: string,
+  image: ProductImageFile,
+): Promise<StoreProduct> => {
+  if (!isLive()) {
+    const current = db.products.find((product) => product.id === id);
+    if (!current) throw new Error("Product not found");
+    current.imageKey = image.uri;
+    current.updatedAt = stamp();
+    return wait(current);
+  }
+
+  const formData = new FormData();
+  if (image.file) {
+    formData.append("file", image.file, image.fileName ?? "product-image");
+  } else {
+    const response = await fetch(image.uri);
+    if (!response.ok) throw new Error("The selected image could not be read.");
+    formData.append("file", await response.blob(), image.fileName ?? "product-image");
+  }
+  return apiFetch(`/catalog/store-products/me/${id}/image`, {
+    method: "POST",
+    body: formData,
+  });
+};
+
+export const removeStoreProductImage = async (id: string): Promise<void> => {
+  if (isLive()) return apiFetch(`/catalog/store-products/me/${id}/image`, { method: "DELETE" });
+  const current = db.products.find((product) => product.id === id);
+  if (!current) throw new Error("Product not found");
+  current.imageKey = null;
+  current.updatedAt = stamp();
+};
+
+export const storeProductImageUrl = (imageKey: string | null | undefined): string | undefined => {
+  if (!imageKey) return undefined;
+  if (/^(file|blob|data):/.test(imageKey)) return imageKey;
+  const { supabaseUrl } = getConnection();
+  const bucket = process.env["EXPO_PUBLIC_SUPABASE_CATALOG_BUCKET"] || "aaspass-catalog";
+  if (!supabaseUrl) return undefined;
+  const encodedKey = imageKey.split("/").map(encodeURIComponent).join("/");
+  return `${supabaseUrl}/storage/v1/object/public/${bucket}/${encodedKey}`;
+};
+
 export const deleteStoreProduct = async (id: string): Promise<void> => {
   if (isLive()) return apiFetch(`/catalog/store-products/me/${id}`, { method: "DELETE" });
   db.products = db.products.filter((p) => p.id !== id);
@@ -246,14 +515,24 @@ export const getTransactions = async (id: string): Promise<InventoryTransaction[
     : wait(db.transactions.filter((t) => t.inventoryId === id));
 
 // ---------------- Orders ----------------
-// The backend has no store-side order endpoints yet (orders are customer-only),
-// so the vendor order queue always uses sample orders.
-export const ORDERS_ARE_PREVIEW = true;
+export const isLiveMode = () => isLive();
+export const ORDERS_ARE_PREVIEW = false;
 export const getOrders = async (): Promise<Order[]> =>
-  wait([...db.orders].sort((a, b) => b.placedAt.localeCompare(a.placedAt)));
+  isLive()
+    ? (await apiFetch<BackendOrderResponse[]>("/orders/store/me")).map(mapBackendOrder)
+    : wait([...db.orders].sort((a, b) => b.placedAt.localeCompare(a.placedAt)));
 export const getOrder = async (id: string): Promise<Order | null> =>
-  wait(db.orders.find((o) => o.id === id) ?? null);
+  isLive()
+    ? mapBackendOrder(await apiFetch<BackendOrderResponse>(`/orders/store/me/${id}`))
+    : wait(db.orders.find((o) => o.id === id) ?? null);
 export const setOrderStatus = async (id: string, status: OrderStatus): Promise<Order> => {
+  if (isLive()) {
+    const updated = await apiFetch<BackendOrderResponse>(`/orders/store/me/${id}/status`, {
+      method: "PATCH",
+      body: body({ status }),
+    });
+    return mapBackendOrder(updated);
+  }
   const order = db.orders.find((o) => o.id === id);
   if (!order) throw new Error("Order not found");
   if (!nextOrderStatuses(order.status, order.fulfillmentType).includes(status))
@@ -263,8 +542,58 @@ export const setOrderStatus = async (id: string, status: OrderStatus): Promise<O
   return wait(order);
 };
 export const markCodPaid = async (id: string): Promise<Order> => {
+  if (isLive()) throw new Error("Cash collection updates are not available yet.");
   const order = db.orders.find((o) => o.id === id);
   if (!order) throw new Error("Order not found");
   order.paymentStatus = "PAID";
   return wait(order);
+};
+
+export const proposeOrderItemReplacement = async (
+  orderId: string,
+  orderItemId: string,
+  replacementStoreProductId: string,
+  merchantReason?: string,
+): Promise<Order> => {
+  if (!isLive()) throw new Error("Replacement requests are only available for live orders.");
+  const updated = await apiFetch<BackendOrderResponse>(
+    `/orders/store/me/${orderId}/items/${orderItemId}/replacements`,
+    {
+      method: "POST",
+      body: body({ replacementStoreProductId, merchantReason }),
+    },
+  );
+  return mapBackendOrder(updated);
+};
+
+export const subscribeToOrderUpdates = (
+  onUpdate: () => void,
+  onNewOrder?: () => void,
+): (() => void) => {
+  let socket: ReturnType<typeof io> | null = null;
+  const connect = () => {
+    socket?.disconnect();
+    socket = null;
+    if (!isLive()) return;
+
+    const { apiUrl } = getConnection();
+    const token = getApiAccessToken();
+    if (!apiUrl || !token) return;
+
+    socket = io(`${apiUrl}/orders`, {
+      auth: { token },
+      transports: ["websocket"],
+    });
+    socket.on("order.created", onNewOrder ?? onUpdate);
+    socket.on("order.updated", onUpdate);
+  };
+  const unsubscribeSession = useSession.subscribe(connect);
+  const unsubscribeConnection = onConnectionChange(connect);
+  connect();
+
+  return () => {
+    unsubscribeSession();
+    unsubscribeConnection();
+    socket?.disconnect();
+  };
 };

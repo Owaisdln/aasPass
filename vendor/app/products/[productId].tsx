@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Alert, Image, Pressable, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
+import * as ImagePicker from "expo-image-picker";
 import * as api from "../../src/features/vendor/api/vendor";
 import type {
   AvailabilityStatus,
@@ -60,14 +61,14 @@ export default function ProductDetailScreen() {
   if (products.isLoading || master.isLoading)
     return (
       <>
-        <TopBar title="Product" back />
+        <TopBar title="Product" back backFallback="/(tabs)/products" />
         <Loading />
       </>
     );
   if (products.error)
     return (
       <>
-        <TopBar title="Product" back />
+        <TopBar title="Product" back backFallback="/(tabs)/products" />
         <ErrorNote message={products.error.message} />
       </>
     );
@@ -75,7 +76,7 @@ export default function ProductDetailScreen() {
   if (!product)
     return (
       <>
-        <TopBar title="Product" back />
+        <TopBar title="Product" back backFallback="/(tabs)/products" />
         <Section>
           <Text style={{ textAlign: "center", color: palette.muted }}>Product not found.</Text>
         </Section>
@@ -90,6 +91,7 @@ export default function ProductDetailScreen() {
         title={masterProduct?.name ?? "Product"}
         subtitle={masterProduct ? `${masterProduct.unitValue} · ${masterProduct.sku}` : undefined}
         back
+        backFallback="/(tabs)/products"
       />
       {product.trackInventory ? (
         <Section title="Stock">
@@ -110,6 +112,7 @@ export default function ProductDetailScreen() {
           trackInventory: product.trackInventory,
           isFeatured: product.isFeatured,
         }}
+        imageKey={product.imageKey}
         hasInventory={Boolean(stock)}
       />
     </Screen>
@@ -138,6 +141,7 @@ function SetupStock({ productId }: { productId: string }) {
 function ProductEditor({
   productId,
   initial,
+  imageKey,
   hasInventory,
 }: {
   productId: string;
@@ -148,6 +152,7 @@ function ProductEditor({
     trackInventory: boolean;
     isFeatured: boolean;
   };
+  imageKey?: string | null | undefined;
   hasInventory: boolean;
 }) {
   const [mrp, setMrp] = useState(initial.mrp);
@@ -155,6 +160,19 @@ function ProductEditor({
   const [availabilityStatus, setAvailabilityStatus] = useState(initial.availabilityStatus);
   const [trackInventory, setTrackInventory] = useState(initial.trackInventory);
   const [isFeatured, setIsFeatured] = useState(initial.isFeatured);
+  const [photo, setPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const uploadPhoto = useVendorMutation(async () => {
+    if (!photo) throw new Error("Choose a photo first.");
+    return api.uploadStoreProductImage(productId, {
+      uri: photo.uri,
+      fileName: photo.fileName,
+      ...(photo.file ? { file: photo.file } : {}),
+    });
+  }, "Product photo updated");
+  const removePhoto = useVendorMutation(
+    () => api.removeStoreProductImage(productId),
+    "Product photo removed",
+  );
   const update = useVendorMutation(async (input: UpdateStoreProductInput) => {
     const saved = await api.updateStoreProduct(productId, input);
     if (input.trackInventory && !hasInventory) {
@@ -166,83 +184,162 @@ function ProductEditor({
   const discount = discountPercent(Number(mrp), Number(sellingPrice));
 
   return (
-    <Section title="Price & visibility">
-      <Card>
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <View style={{ flex: 1 }}>
-            <Field label="MRP (₹)" keyboardType="decimal-pad" value={mrp} onChangeText={setMrp} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Field
-              label="Your price (₹)"
-              keyboardType="decimal-pad"
-              value={sellingPrice}
-              onChangeText={setSellingPrice}
+    <>
+      <Section title="Product photo">
+        <Card>
+          {photo || imageKey ? (
+            <Image
+              source={{ uri: photo?.uri ?? api.storeProductImageUrl(imageKey) }}
+              style={{ width: 150, height: 150, borderRadius: 10, marginBottom: 12 }}
             />
-          </View>
-        </View>
-        {discount > 0 ? (
-          <Text
-            style={{ marginBottom: 12, color: palette.primary, fontSize: 12, fontWeight: "700" }}
-          >
-            Customers see {discount}% off
+          ) : (
+            <Text style={{ marginBottom: 12, color: palette.muted, fontSize: 12 }}>
+              No shop-specific photo yet. The customer app will use the catalogue image if
+              available.
+            </Text>
+          )}
+          <Text style={{ marginBottom: 10, color: palette.muted, fontSize: 11 }}>
+            JPEG, PNG, or WebP · up to 5 MB
           </Text>
-        ) : null}
-        <Text style={styles.label}>Availability</Text>
-        <View style={styles.wrap}>
-          {availabilityOptions.map((status) => (
-            <Pressable key={status} onPress={() => setAvailabilityStatus(status)}>
-              <Tag
-                text={status.replaceAll("_", " ")}
-                tone={status === availabilityStatus ? "green" : "neutral"}
+          <ActionButton
+            title={photo ? "Choose a different photo" : "Choose photo"}
+            secondary
+            onPress={async () => {
+              try {
+                const result = await ImagePicker.launchImageLibraryAsync({
+                  mediaTypes: ["images"],
+                  allowsEditing: true,
+                  aspect: [1, 1],
+                  quality: 0.85,
+                });
+                if (!result.canceled) setPhoto(result.assets[0] ?? null);
+              } catch (error) {
+                Alert.alert(
+                  "Could not open photos",
+                  error instanceof Error ? error.message : "The photo library could not be opened.",
+                );
+              }
+            }}
+          />
+          {photo ? (
+            <View style={{ marginTop: 8 }}>
+              <ActionButton
+                title={uploadPhoto.isPending ? "Uploading…" : "Upload photo"}
+                disabled={uploadPhoto.isPending}
+                onPress={() =>
+                  uploadPhoto.mutate(undefined, {
+                    onSuccess: () => setPhoto(null),
+                  })
+                }
               />
-            </Pressable>
-          ))}
+            </View>
+          ) : null}
+          {imageKey ? (
+            <View style={{ marginTop: 8 }}>
+              <ActionButton
+                title={removePhoto.isPending ? "Removing…" : "Remove photo"}
+                secondary
+                danger
+                disabled={removePhoto.isPending}
+                onPress={() =>
+                  Alert.alert(
+                    "Remove product photo?",
+                    "Customers will see the catalogue image instead.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Remove",
+                        style: "destructive",
+                        onPress: () => removePhoto.mutate(undefined),
+                      },
+                    ],
+                  )
+                }
+              />
+            </View>
+          ) : null}
+        </Card>
+      </Section>
+      <Section title="Price & visibility">
+        <Card>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <View style={{ flex: 1 }}>
+              <Field label="MRP (₹)" keyboardType="decimal-pad" value={mrp} onChangeText={setMrp} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Field
+                label="Your price (₹)"
+                keyboardType="decimal-pad"
+                value={sellingPrice}
+                onChangeText={setSellingPrice}
+              />
+            </View>
+          </View>
+          {discount > 0 ? (
+            <Text
+              style={{ marginBottom: 12, color: palette.primary, fontSize: 12, fontWeight: "700" }}
+            >
+              Customers see {discount}% off
+            </Text>
+          ) : null}
+          <Text style={styles.label}>Availability</Text>
+          <View style={styles.wrap}>
+            {availabilityOptions.map((status) => (
+              <Pressable key={status} onPress={() => setAvailabilityStatus(status)}>
+                <Tag
+                  text={status.replaceAll("_", " ")}
+                  tone={status === availabilityStatus ? "green" : "neutral"}
+                />
+              </Pressable>
+            ))}
+          </View>
+          <Toggle
+            title="Track stock"
+            enabled={trackInventory}
+            onPress={() => setTrackInventory((value) => !value)}
+          />
+          <Toggle
+            title="Featured product"
+            enabled={isFeatured}
+            onPress={() => setIsFeatured((value) => !value)}
+          />
+          <ActionButton
+            title={update.isPending ? "Saving…" : "Save changes"}
+            disabled={update.isPending}
+            onPress={() =>
+              update.mutate({
+                mrp: Number(mrp),
+                sellingPrice: Number(sellingPrice),
+                availabilityStatus,
+                trackInventory,
+                isFeatured,
+              })
+            }
+          />
+        </Card>
+        <View style={{ marginTop: 12 }}>
+          <ActionButton
+            title="Remove from store"
+            secondary
+            danger
+            disabled={remove.isPending}
+            onPress={() =>
+              Alert.alert("Remove product?", "This removes the product from your store.", [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Remove",
+                  style: "destructive",
+                  onPress: () =>
+                    remove.mutate(undefined, {
+                      onSuccess: () => router.replace("/(tabs)/products"),
+                    }),
+                },
+              ])
+            }
+          />
         </View>
-        <Toggle
-          title="Track stock"
-          enabled={trackInventory}
-          onPress={() => setTrackInventory((value) => !value)}
-        />
-        <Toggle
-          title="Featured product"
-          enabled={isFeatured}
-          onPress={() => setIsFeatured((value) => !value)}
-        />
-        <ActionButton
-          title={update.isPending ? "Saving…" : "Save changes"}
-          disabled={update.isPending}
-          onPress={() =>
-            update.mutate({
-              mrp: Number(mrp),
-              sellingPrice: Number(sellingPrice),
-              availabilityStatus,
-              trackInventory,
-              isFeatured,
-            })
-          }
-        />
-      </Card>
-      <View style={{ marginTop: 12 }}>
-        <ActionButton
-          title="Remove from store"
-          secondary
-          danger
-          disabled={remove.isPending}
-          onPress={() =>
-            Alert.alert("Remove product?", "This removes the product from your store.", [
-              { text: "Cancel", style: "cancel" },
-              {
-                text: "Remove",
-                style: "destructive",
-                onPress: () =>
-                  remove.mutate(undefined, { onSuccess: () => router.replace("/(tabs)/products") }),
-              },
-            ])
-          }
-        />
-      </View>
-    </Section>
+      </Section>
+    </>
   );
 }
 

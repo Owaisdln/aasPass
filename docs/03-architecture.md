@@ -1,199 +1,244 @@
-# 03 — Architecture
+# 03 — System Architecture
 
 > [← Back to Index](../README.md)
 
 ---
 
-## System Architecture
+## Purpose
+
+This document details the end-to-end architecture of the **aasPass Hyperlocal Commerce Platform**. It outlines the core architectural principles, subsystem relationships, runtime data flows, request pipelines, security models, and infrastructure dependencies across all platform tiers:
+
+1. **Core Backend API Server** (`server/`) — NestJS, Prisma ORM, PostgreSQL, Supabase Auth, Socket.IO
+2. **Customer Mobile Application** (`mobile/`) — React Native, Expo Router, Zustand, TanStack Query
+3. **Vendor Portal Application** (`vendor/`) — Universal Expo + TanStack Start Web, Zustand, OCC Inventory
+4. **MCP AI Assistant Server** (`mcp-server/`) — Model Context Protocol, 53 Agent Tools, Context Engine
+
+---
+
+## 1. High-Level System Architecture
 
 ```mermaid
 graph TB
-  subgraph Clients["Client Layer"]
-    MOB["Customer Mobile App<br/>(React Native / Expo)"]
-    VEN["Vendor Portal App<br/>(Expo + TanStack Start)"]
-    MCP["MCP AI Server<br/>(Context Engine & Agent)"]
+  subgraph Clients["Clients & Extended Tier"]
+    MOB["Customer Mobile App<br/><b>React Native & Expo Router</b><br/>• Store & Product Browsing<br/>• Multi-Store Cart & Checkout<br/>• Realtime Catalog Sync<br/>• Order Tracking & Invoices"]
+    VEN["Vendor Portal App<br/><b>Expo (Native) + TanStack Start (Web)</b><br/>• Store Profile, Hours & Delivery<br/>• Master Catalog Onboarding<br/>• OCC Inventory Ledger<br/>• Order Packing & COD Workflow"]
+    MCP["MCP AI Assistant Server<br/><b>TypeScript & Model Context Protocol</b><br/>• Multi-Provider LLM Fallback<br/>• Context Engine & Memory Store<br/>• 53 Domain & System Tools<br/>• Workspace Analysis"]
   end
 
-  subgraph API["API Layer — NestJS Server :3000"]
-    MAIN["main.ts · Bootstrap"]
-    APP["AppModule · Root"]
+  subgraph API["Backend API Layer — NestJS Server (:3000)"]
+    BOOT["main.ts · Bootstrap"]
+    ROOT["AppModule · Root DI Container"]
 
-    subgraph Modules["Feature Modules"]
-      AUTH["Auth Module"]
-      STORE["Store Module"]
-      CATALOG["Catalog & Inventory"]
-      WISHLIST["Wishlist Module"]
-      ORDER["Order Module"]
-      PAYMENT["Payment Module"]
+    subgraph Security["Security & Auth Pipeline"]
+      SUPA_GUARD["SupabaseAuthGuard (JWT Verification)"]
+      RBAC_GUARD["RolesGuard & Permission Decorators"]
+      VAL_PIPE["ValidationPipe (whitelist, transform)"]
+      FILTER["Global HttpExceptionFilter"]
     end
 
-    subgraph CrossCutting["Cross-Cutting Concerns"]
-      GUARD["Supabase JWT Guard · RBAC"]
-      PIPE["Validation Pipes"]
-      FILTER["Exception Filters"]
+    subgraph DomainModules["Core Domain Modules"]
+      AUTH_MOD["Auth & Users Module<br/>(/auth, /users)"]
+      STORE_MOD["Stores Module<br/>(/stores)"]
+      CATALOG_MOD["Catalog & Inventory Module<br/>(/catalog, /inventory)"]
+      WISH_MOD["Wishlist Module<br/>(/wishlist)"]
+      ORDER_MOD["Orders Module<br/>(/orders)"]
+      PAYMENT_MOD["Payments Module<br/>(/payments)"]
     end
 
-    subgraph Infra["Infrastructure"]
-      WS["Socket.io · /catalog Realtime"]
-      SWAGGER["Swagger · API Docs"]
+    subgraph RealtimeLayer["Realtime Gateway"]
+      WS_CATALOG["Socket.IO Gateway<br/>Namespace: /catalog<br/>Event: catalog.updated"]
     end
   end
 
-  subgraph DataLayer["Data Layer"]
-    PRISMA["Prisma ORM"]
-    PG[("PostgreSQL Database")]
-    SUPA[("Supabase Auth")]
+  subgraph DataLayer["Persistence & External Services"]
+    PRISMA["Prisma ORM Client"]
+    PG[("PostgreSQL Database<br/>Port: 5432 · DB: aaspass")]
+    SUPA_EXT[("Supabase Auth<br/>Identity Provider & JWT Issuer")]
+    RAZORPAY["Razorpay Payment Gateway<br/>Order Creation & Signature Verification"]
   end
 
-  MOB -->|"HTTP API & /catalog WS"| API
-  VEN -->|"HTTP API & /catalog WS"| API
-  MCP -->|"MCP Tools & Workspace"| API
-  MAIN --> APP
-  APP --> Modules
-  APP --> CrossCutting
-  APP --> Infra
-  Modules --> PRISMA
+  MOB -->|"HTTPS REST & Socket.IO"| API
+  VEN -->|"HTTPS REST & Socket.IO"| API
+  MCP -->|"Tool Invocations & REST"| API
+  BOOT --> ROOT
+  ROOT --> Security
+  ROOT --> DomainModules
+  ROOT --> RealtimeLayer
+  DomainModules --> PRISMA
   PRISMA --> PG
-  API -.-> SUPA
+  Security -.->|"Verify Token"| SUPA_EXT
+  PAYMENT_MOD -.->|"Payment Verification"| RAZORPAY
+  CATALOG_MOD -->|"Broadcast updates"| WS_CATALOG
+  STORE_MOD -->|"Broadcast updates"| WS_CATALOG
 ```
-
-Module implementation status: Auth, Store, Catalog, Inventory, Wishlist, Orders, and Payments modules are fully implemented on the server. Customer Mobile App (`mobile/`), Vendor Portal (`vendor/`), and MCP Server (`mcp-server/`) are active. Cart Module schema is defined. Real-time `/catalog` Socket.IO broadcast is operational.
 
 ---
 
-## Request Lifecycle
+## 2. Platform Subsystem Breakdown
 
-Every HTTP request passes through this pipeline before reaching a controller. The full pipeline below represents the intended design — guards and validation pipes are active; middleware layers (Helmet, Rate Limiter, Cookie Parser, Compression) and interceptors are planned.
+| Subsystem | Directory | Tech Stack | Primary Responsibilities |
+|---|---|---|---|
+| **Core API Server** | `server/` | NestJS 11, TypeScript, Prisma 7, PostgreSQL, Socket.IO | Master database access, transaction isolation, business domain services, role-based access control, real-time broadcasts. |
+| **Customer Mobile App** | `mobile/` | React Native 0.86, Expo ~57, Expo Router, Zustand 5, TanStack Query 5 | Hyperlocal store locator, product search, cart state management, checkout, order tracking, address book, PDF invoice generation. |
+| **Vendor Portal App** | `vendor/` | React Native / Expo (Native) + TanStack Start (Web), Tailwind v4, Radix UI | Store operational hours, delivery rules, catalog pricing, OCC-guarded inventory transactions, order queue progression, COD handling. |
+| **MCP AI Server** | `mcp-server/` | Node.js, TypeScript, Model Context Protocol, WebSocket Gateway | AI agent runtime, context engine (snapshots & indexing), multi-provider LLM orchestration, 53 domain automation tools. |
+
+---
+
+## 3. Request Lifecycle Pipeline
+
+Every inbound HTTP request to the API server passes through an ordered filter and guard pipeline before controller execution:
 
 ```
 Incoming HTTP Request
- │
- ▼
-┌─────────────────────┐
-│ Helmet │ ← Security headers (XSS, CSRF, etc.)
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Rate Limiter │ ← Throttle abuse (e.g. 100 req/min)
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Cookie Parser │ ← Parse HTTP-only cookies
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Compression │ ← gzip response body
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ NestJS Router │ ← Match route to controller
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ JWT Guard │ ← Verify access token
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Role Guard │ ← Check user role/permissions (RBAC)
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Validation Pipe │ ← class-validator DTO validation
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Controller │ ← Handle request, call service
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Service │ ← Business logic
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Prisma │ ← Database query
-└─────────────────────┘
- │
- ▼
-┌─────────────────────┐
-│ Response Interceptor│ ← Transform / wrap response
-└─────────────────────┘
- │
- ▼
- HTTP Response
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ Global Exception Filter               │ ← Catches unhandled errors & formats uniform JSON response
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ SupabaseAuthGuard                     │ ← Extracts Bearer JWT, validates with Supabase, binds payload
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ RolesGuard / RBAC Decorators          │ ← Enforces @Roles(UserRole.STORE_OWNER, etc.)
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ ValidationPipe                        │ ← Strips non-whitelisted fields, executes class-validator rules
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ Controller Route Handler              │ ← Injects @CurrentUser(), extracts DTO params
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ Domain Service                        │ ← Pure business logic, authorization invariants, OCC validation
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ Prisma ORM ($transaction)             │ ← Atomic queries with ACID guarantees against PostgreSQL
+└───────────────────────────────────────┘
+  │
+  ▼
+┌───────────────────────────────────────┐
+│ Realtime Notification (Conditional)   │ ← Emits catalog.updated via Socket.IO if stock/price/store altered
+└───────────────────────────────────────┘
+  │
+  ▼
+HTTP 200 / 201 / 204 JSON Response
 ```
 
 ---
 
-## Infrastructure Dependencies
+## 4. Key Cross-System Data Flows
 
-### PostgreSQL
-- **Role:** Primary relational database
-- **Connection:** `localhost:5432`
-- **Database:** `aaspass`
-- **Schema:** `public`
-- **Access:** Via Prisma ORM
+### A. Real-Time Catalog & Inventory Sync
 
-### Redis
-- **Role:** Cache store + BullMQ backend
-- **Connection:** `localhost:6379` (default)
-- **Used for:**
- - Background job queues (BullMQ)
- - Guest cart session storage (planned)
- - Token revocation cache (optional — primary revocation is DB-based via `RefreshToken.revokedAt`)
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Vendor as Store Owner (Vendor App)
+  participant API as Core Server (NestJS)
+  participant DB as PostgreSQL
+  participant WS as Socket.IO (/catalog)
+  actor Customer as Customer (Mobile App)
 
-### BullMQ (Job Queues)
+  Customer->>WS: Connect & subscribe to /catalog namespace
+  Vendor->>API: PATCH /catalog/store-products/me/:id (New Price)
+  API->>DB: UPDATE store_products SET selling_price = ...
+  API->>WS: Emit "catalog.updated" (broadcast)
+  WS-->>Customer: Receive "catalog.updated"
+  Customer->>API: Invalidate cache & refetch GET /catalog/stores/:id/products
+  API-->>Customer: Fresh store product details & prices
+```
 
-Decouples heavy operations from the request cycle:
+### B. Checkout & OCC Inventory Deduction
 
-| Queue | Purpose |
-|---|---|
-| `email-queue` | Send OTPs, order confirmations, receipts |
-| `notification-queue` | Push notifications, in-app alerts |
-| `payment-queue` | Async payment gateway calls |
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Customer as Customer (Mobile App)
+  participant OrderMod as Orders Module
+  participant InvMod as Inventory Module
+  participant DB as PostgreSQL
 
-### Socket.io (WebSockets)
-
-Real-time communication layer:
-
-| Event (Planned) | Direction | Purpose |
-|---|---|---|
-| `order:status-update` | Server → Client | Notify buyer of order progress |
-| `notification:new` | Server → Client | Push new alerts to user |
-| `store:order-received` | Server → Vendor | Alert store of new order |
-
----
-
-## Naming Conventions
-
-| Item | Convention | Example |
-|---|---|---|
-| Database tables | `snake_case` (via `@@map`) | `role_permissions` |
-| Database columns | `snake_case` (via `@map`) | `created_by`, `is_active` |
-| Database enum types | `snake_case` (via `@@map`) | `user_status`, `order_status` |
-| Prisma model names | `PascalCase` | `RolePermission` |
-| Field names | `camelCase` | `createdBy`, `isActive` |
-| Enum names | `PascalCase` | `UserStatus` |
-| Enum values | `UPPER_SNAKE_CASE` | `PENDING_VERIFICATION` |
-| NestJS files | `kebab-case.type.ts` | `auth.service.ts` |
-| NestJS modules | `PascalCase` | `AuthModule` |
-| Primary keys | UUID v4 auto-generated | `@id @default(uuid()) @db.Uuid` |
+  Customer->>OrderMod: POST /orders (items, addressId, paymentMethod)
+  OrderMod->>DB: Begin Prisma Transaction ($transaction)
+  OrderMod->>DB: Read & Snapshot Delivery Address
+  loop For each item in cart
+    OrderMod->>InvMod: Deduct stock with OCC version check
+    InvMod->>DB: UPDATE inventories SET stock = stock - qty, version = version + 1 WHERE id = ... AND version = expectedVersion
+    alt Version mismatch (concurrent order)
+      DB-->>OrderMod: 0 rows updated / ConflictException
+      OrderMod-->>Customer: 409 Conflict ("Stock changed, please refresh cart")
+    end
+  end
+  OrderMod->>DB: INSERT INTO orders & order_items
+  OrderMod->>DB: Commit Transaction
+  OrderMod-->>Customer: 201 Created (Order confirmed)
+```
 
 ---
 
-## Database Conventions
+## 5. Security Architecture
 
-- All tables have `createdAt` / `updatedAt` timestamp fields
-- All tables have optional `createdBy` / `updatedBy` UUID fields for audit trails
-- **Soft-delete** preferred (via `isActive` flag or `deletedAt` field)
-- Cascade deletes used **only** on join/bridge tables
-- All foreign keys are explicitly indexed
+1. **Stateless JWT Authentication**:
+   - Identity management is delegated to **Supabase Auth**.
+   - Clients exchange user credentials directly with Supabase, receiving an asymmetric JWT signed by the project secret.
+   - The NestJS server validates the JWT signature on every protected route via `SupabaseAuthGuard`.
+2. **Role-Based Access Control (RBAC)**:
+   - System users possess defined roles: `CUSTOMER`, `STORE_OWNER`, `STORE_STAFF`, `DELIVERY_PARTNER`, `ADMIN`.
+   - Controllers apply `@Roles(...)` decorators guarded by `RolesGuard`.
+3. **Data Isolation Invariants**:
+   - Store owners can only query and mutate resources matching their authenticated identity (e.g. `/stores/me`, `/catalog/store-products/me`, `/inventory/me`).
+   - Customers can only view and manage their personal addresses, carts, wishlists, and orders.
+4. **Optimistic Concurrency Control (OCC)**:
+   - All inventory mutations require an `expectedVersion` integer. Concurrent write conflicts fail immediately with conflict errors rather than producing corrupted stock ledgers.
+
+---
+
+## 6. Infrastructure & Deployment Environment
+
+| Resource | Configuration | Purpose |
+|---|---|---|
+| **PostgreSQL** | Port `5432`, Database `aaspass`, Unicode UTF-8 | Master persistence for all relational tables, foreign keys, and indexes |
+| **Prisma ORM** | Schema modules at `server/prisma/` | Type-safe query generation, migrations, and schema modeling |
+| **Supabase Project** | Cloud or local Supabase instance | User identity, phone/email OTP, and JWT issuance |
+| **Redis (Planned)** | Port `6379`, default namespace | Asynchronous BullMQ background worker queues and temporary guest cart caching |
+| **Socket.IO** | Attached to HTTP server (:3000) | Push broadcasts for real-time customer storefront updates |
+| **Vite & Metro** | Ports 3001, 8081 | Bundlers for Web and Expo mobile development |
+
+---
+
+## 7. Development & Schema Conventions
+
+### Naming Conventions
+
+| Domain Object | Convention | Example |
+|---|---|---|
+| **Database Tables** | `snake_case` (via `@@map`) | `store_products`, `inventory_transactions` |
+| **Database Columns** | `snake_case` (via `@map`) | `selling_price`, `stock_quantity` |
+| **Database Enums** | `snake_case` (via `@@map`) | `order_status`, `inventory_transaction_type` |
+| **Prisma Models** | `PascalCase` | `StoreProduct`, `InventoryTransaction` |
+| **Model Fields** | `camelCase` | `sellingPrice`, `stockQuantity` |
+| **Enum Types** | `PascalCase` | `OrderStatus`, `AvailabilityStatus` |
+| **Enum Values** | `UPPER_SNAKE_CASE` | `READY_FOR_PICKUP`, `OUT_OF_STOCK` |
+| **Source Files** | `kebab-case.type.ts` | `stores.service.ts`, `api-client.ts` |
+| **NestJS Modules** | `PascalCase` | `CatalogModule`, `InventoryModule` |
+| **Primary Keys** | UUID v4 auto-generated | `@id @default(uuid()) @db.Uuid` |
+
+### Database Integrity Rules
+- Every table includes automated timestamp auditing: `createdAt` (`now()`) and `updatedAt`.
+- Audit identity tracking via optional `createdBy` and `updatedBy` UUID references.
+- Safe deletion prefers soft-deleting (`isActive` boolean or `deletedAt` timestamp).
+- Cascade deletion is strictly restricted to transient join/bridge entities.
+- All foreign keys have dedicated database indexes for optimal join performance.
+

@@ -234,6 +234,7 @@ Per-store product listing. References a `MasterProduct` and adds store-specific 
 | `masterProductId` | `master_product_id` | UUID | FK → `master_products.id`, Restrict, Indexed | The master product reference |
 | `mrp` | `mrp` | Decimal(10,2) | Required | Maximum Retail Price |
 | `sellingPrice` | `selling_price` | Decimal(10,2) | Required | Actual selling price |
+| `imageKey` | `image_key` | VarChar(500)? | Optional | Shop-specific product photo object key; does not modify the master catalogue image |
 | `availabilityStatus` | `availability_status` | `AvailabilityStatus` | Default: `AVAILABLE`, Indexed | Stock/availability status |
 | `trackInventory` | `track_inventory` | Boolean | Default: `true` | Whether to track inventory (false for made-to-order) |
 | `isFeatured` | `is_featured` | Boolean | Default: `false`, Indexed | Pinned in store's featured section |

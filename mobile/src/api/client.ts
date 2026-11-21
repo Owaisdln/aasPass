@@ -9,7 +9,17 @@ const getBaseUrl = () => getConnection().apiUrl;
 
 /** Set by the auth layer whenever a Supabase session is available. */
 let accessToken: string | null = null;
-export const setApiAccessToken = (token: string | null) => { accessToken = token; };
+const accessTokenListeners = new Set<() => void>();
+export const setApiAccessToken = (token: string | null) => {
+  if (accessToken === token) return;
+  accessToken = token;
+  accessTokenListeners.forEach((listener) => listener());
+};
+export const getApiAccessToken = () => accessToken;
+export const onApiAccessTokenChange = (listener: () => void) => {
+  accessTokenListeners.add(listener);
+  return () => accessTokenListeners.delete(listener);
+};
 
 /** True when the app can talk to the real backend. */
 export const isBackendConfigured = () => Boolean(getBaseUrl() && accessToken);

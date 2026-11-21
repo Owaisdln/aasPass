@@ -13,29 +13,109 @@ import {
   InventoryTransactionType,
   OrderStatus,
   Prisma,
+  ReplacementStatus,
+  StoreStatus,
 } from '@prisma/client';
 
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { OrdersUpdatesGateway } from '../../realtime/orders-updates.gateway';
 
 import { CreateOrderDto } from '../dto/create-order.dto';
+import { CreateOrderItemReplacementDto } from '../dto/create-order-item-replacement.dto';
 import { OrderResponseDto } from '../dto/order-response.dto';
+import { RespondToOrderItemReplacementDto } from '../dto/respond-to-order-item-replacement.dto';
 import { OrdersMapper } from '../mappers/orders.mapper';
 import {
   ORDER_WITH_ITEMS_INCLUDE,
 } from '../types/orders.types';
 import { MAX_PRODUCT_QUANTITY } from '../constants';
 
+const ORDER_WITH_INVENTORY_INCLUDE = {
+  items: {
+    include: {
+      storeProduct: { include: { inventory: true } },
+      replacements: {
+        include: {
+          replacementStoreProduct: { include: { inventory: true } },
+        },
+      },
+    },
+  },
+} as const satisfies Prisma.OrderInclude;
+
+type OrderWithInventory = Prisma.OrderGetPayload<{
+  include: typeof ORDER_WITH_INVENTORY_INCLUDE;
+}>;
+
+const REPLACEMENT_ELIGIBLE_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PREPARING,
+];
+
+async function restoreOrderInventory(
+  tx: Prisma.TransactionClient,
+  order: OrderWithInventory,
+  userId: string,
+  source: string,
+  notes: string,
+): Promise<void> {
+  for (const item of order.items) {
+    if (item.fulfillmentStatus === FulfillmentStatus.CANCELLED) continue;
+
+    const acceptedReplacement = item.replacements.find(
+      (replacement) => replacement.status === ReplacementStatus.ACCEPTED,
+    );
+    const storeProduct =
+      acceptedReplacement?.replacementStoreProduct ?? item.storeProduct;
+
+    if (!storeProduct?.trackInventory || !storeProduct.inventory) continue;
+
+    const inventory = storeProduct.inventory;
+    const updatedInventory = await tx.inventory.updateMany({
+      where: { id: inventory.id, version: inventory.version },
+      data: {
+        stockQuantity: { increment: item.quantity },
+        version: { increment: 1 },
+        lastStockUpdate: new Date(),
+        updatedBy: userId,
+      },
+    });
+
+    if (updatedInventory.count !== 1) {
+      throw new ConflictException(
+        `Inventory changed while updating order ${order.orderNumber}. Please try again.`,
+      );
+    }
+
+    await tx.inventoryTransaction.create({
+      data: {
+        inventoryId: inventory.id,
+        transactionType: InventoryTransactionType.RETURN,
+        quantity: item.quantity,
+        balanceAfterTransaction: inventory.stockQuantity + item.quantity,
+        referenceType: InventoryReferenceType.ORDER,
+        referenceId: order.id,
+        source,
+        notes,
+        createdBy: userId,
+      },
+    });
+  }
+}
+
 @Injectable()
 export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly orderUpdates: OrdersUpdatesGateway,
   ) {}
 
   async create(
     userId: string,
     dto: CreateOrderDto,
   ): Promise<OrderResponseDto> {
-    return this.prisma.$transaction(
+    const order = await this.prisma.$transaction(
       async (tx) => {
         const cart = await tx.cart.findFirst({
           where: {
@@ -80,6 +160,15 @@ export class OrdersService {
         if (!cart.store || cart.store.deletedAt) {
           throw new BadRequestException(
             'The selected store is no longer available',
+          );
+        }
+
+        if (
+          cart.store.status !== StoreStatus.ACTIVE ||
+          !cart.store.isOpen
+        ) {
+          throw new ConflictException(
+            'This store is currently offline and is not accepting orders.',
           );
         }
 
@@ -547,6 +636,457 @@ export class OrdersService {
         );
       },
     );
+    this.orderUpdates.notifyOrderCreated(order.storeId, order.id);
+    return order;
+  }
+
+  async findStoreOrders(userId: string): Promise<OrderResponseDto[]> {
+    const store = await this.resolveOwnStore(userId);
+    const orders = await this.prisma.order.findMany({
+      where: { storeId: store.id, deletedAt: null },
+      include: ORDER_WITH_ITEMS_INCLUDE,
+      orderBy: { placedAt: 'desc' },
+    });
+
+    return orders.map((order) => OrdersMapper.toResponse(order));
+  }
+
+  async findStoreOrder(
+    userId: string,
+    orderId: string,
+  ): Promise<OrderResponseDto> {
+    const store = await this.resolveOwnStore(userId);
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, storeId: store.id, deletedAt: null },
+      include: ORDER_WITH_ITEMS_INCLUDE,
+    });
+
+    if (!order) throw new NotFoundException('Order not found');
+    return OrdersMapper.toResponse(order);
+  }
+
+  async updateStoreOrderStatus(
+    userId: string,
+    orderId: string,
+    status: OrderStatus,
+    remarks?: string,
+  ): Promise<OrderResponseDto> {
+    const store = await this.resolveOwnStore(userId);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, storeId: store.id, deletedAt: null },
+        include: ORDER_WITH_INVENTORY_INCLUDE,
+      });
+
+      if (!order) throw new NotFoundException('Order not found');
+      if (!this.getVendorOrderTransitions(order).includes(status)) {
+        throw new ConflictException(
+          `Order cannot be moved from ${order.status} to ${status}`,
+        );
+      }
+
+      if (
+        status === OrderStatus.OUT_FOR_DELIVERY ||
+        status === OrderStatus.READY_FOR_PICKUP
+      ) {
+        const pendingReplacements = await tx.orderItemReplacement.count({
+          where: {
+            orderItem: { orderId: order.id },
+            status: ReplacementStatus.PENDING,
+          },
+        });
+        if (pendingReplacements > 0) {
+          throw new ConflictException(
+            'Wait for the customer to respond to the replacement request before dispatching the order.',
+          );
+        }
+      }
+
+      if (status === OrderStatus.CANCELLED) {
+        await restoreOrderInventory(
+          tx,
+          order,
+          userId,
+          `ORDER_REJECTED:${order.id}`,
+          remarks ?? 'Stock restored after the store rejected the order',
+        );
+        await tx.orderItemReplacement.updateMany({
+          where: {
+            orderItem: { orderId: order.id },
+            status: ReplacementStatus.PENDING,
+          },
+          data: {
+            status: ReplacementStatus.CANCELLED,
+            respondedAt: new Date(),
+            updatedBy: userId,
+          },
+        });
+      }
+
+      const now = new Date();
+      const changed = await tx.order.updateMany({
+        where: { id: order.id, version: order.version, deletedAt: null },
+        data: {
+          status,
+          ...(status === OrderStatus.CONFIRMED && { confirmedAt: now }),
+          ...(status === OrderStatus.PREPARING && { packedAt: now }),
+          ...(status === OrderStatus.OUT_FOR_DELIVERY && {
+            outForDeliveryAt: now,
+          }),
+          ...(status === OrderStatus.DELIVERED && { deliveredAt: now }),
+          ...(status === OrderStatus.CANCELLED && { cancelledAt: now }),
+          updatedBy: userId,
+          version: { increment: 1 },
+        },
+      });
+
+      if (changed.count !== 1) {
+        throw new ConflictException(
+          'The order changed elsewhere. Refresh and try again.',
+        );
+      }
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          previousStatus: order.status,
+          newStatus: status,
+          remarks:
+            remarks ??
+            (status === OrderStatus.CANCELLED
+              ? 'Order rejected by the store'
+              : `Order updated by the store to ${status}`),
+          createdBy: userId,
+        },
+      });
+
+      const result = await tx.order.findUnique({
+        where: { id: order.id },
+        include: ORDER_WITH_ITEMS_INCLUDE,
+      });
+      if (!result) throw new NotFoundException('Order not found');
+      return OrdersMapper.toResponse(result);
+    });
+
+    this.orderUpdates.notifyOrderUpdated(updated.userId, store.id, orderId);
+    return updated;
+  }
+
+  async proposeOrderItemReplacement(
+    userId: string,
+    orderId: string,
+    orderItemId: string,
+    dto: CreateOrderItemReplacementDto,
+  ): Promise<OrderResponseDto> {
+    const store = await this.resolveOwnStore(userId);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, storeId: store.id, deletedAt: null },
+        include: {
+          ...ORDER_WITH_ITEMS_INCLUDE,
+          items: {
+            include: {
+              replacements: {
+                where: { status: ReplacementStatus.PENDING },
+              },
+            },
+          },
+        },
+      });
+
+      if (!order) throw new NotFoundException('Order not found');
+      if (!REPLACEMENT_ELIGIBLE_ORDER_STATUSES.includes(order.status)) {
+        throw new ConflictException(
+          'A replacement cannot be proposed for an order that is no longer being prepared.',
+        );
+      }
+
+      const item = order.items.find((candidate) => candidate.id === orderItemId);
+      if (!item || item.fulfillmentStatus !== FulfillmentStatus.PENDING) {
+        throw new ConflictException(
+          'This order item is no longer eligible for replacement.',
+        );
+      }
+      if (item.replacements.length) {
+        throw new ConflictException(
+          'A replacement is already awaiting the customer’s response.',
+        );
+      }
+      if (item.storeProductId === dto.replacementStoreProductId) {
+        throw new BadRequestException(
+          'Choose a different product as the replacement.',
+        );
+      }
+
+      const replacementProduct = await tx.storeProduct.findFirst({
+        where: {
+          id: dto.replacementStoreProductId,
+          storeId: store.id,
+          deletedAt: null,
+          availabilityStatus: 'AVAILABLE',
+          masterProduct: { deletedAt: null },
+        },
+        include: {
+          masterProduct: { include: { unit: true } },
+          inventory: true,
+        },
+      });
+      if (!replacementProduct) {
+        throw new NotFoundException(
+          'The replacement product is not available in this store.',
+        );
+      }
+      if (
+        replacementProduct.trackInventory &&
+        (replacementProduct.inventory?.stockQuantity ?? 0) < item.quantity
+      ) {
+        throw new ConflictException(
+          'There is not enough stock to offer this replacement.',
+        );
+      }
+
+      const subtotal = new Prisma.Decimal(replacementProduct.sellingPrice).mul(
+        item.quantity,
+      );
+      await tx.orderItemReplacement.create({
+        data: {
+          orderItemId: item.id,
+          replacementStoreProductId: replacementProduct.id,
+          replacementProductNameSnapshot: replacementProduct.masterProduct.name,
+          replacementUnitSnapshot: `${replacementProduct.masterProduct.unitValue.toString()} ${replacementProduct.masterProduct.unit.symbol}`,
+          replacementMrpSnapshot: replacementProduct.mrp,
+          replacementSellingPriceSnapshot: replacementProduct.sellingPrice,
+          replacementGstRateSnapshot: replacementProduct.masterProduct.gstRate,
+          replacementSubtotal: subtotal,
+          merchantReason:
+            dto.merchantReason?.trim() ||
+            'The original item is unavailable. Please review this alternative.',
+          createdBy: userId,
+          updatedBy: userId,
+        },
+      });
+
+      const result = await tx.order.findUnique({
+        where: { id: order.id },
+        include: ORDER_WITH_ITEMS_INCLUDE,
+      });
+      if (!result) throw new NotFoundException('Order not found');
+      return OrdersMapper.toResponse(result);
+    });
+
+    this.orderUpdates.notifyOrderUpdated(updated.userId, store.id, orderId);
+    return updated;
+  }
+
+  async respondToOrderItemReplacement(
+    userId: string,
+    orderId: string,
+    replacementId: string,
+    dto: RespondToOrderItemReplacementDto,
+  ): Promise<OrderResponseDto> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const replacement = await tx.orderItemReplacement.findFirst({
+        where: {
+          id: replacementId,
+          status: ReplacementStatus.PENDING,
+          orderItem: {
+            orderId,
+            order: { userId, deletedAt: null },
+          },
+        },
+        include: {
+          orderItem: {
+            include: {
+              order: true,
+              storeProduct: { include: { inventory: true } },
+            },
+          },
+          replacementStoreProduct: {
+            include: {
+              inventory: true,
+            },
+          },
+        },
+      });
+
+      if (!replacement) {
+        throw new NotFoundException('Pending replacement request not found');
+      }
+      const { orderItem } = replacement;
+      const order = orderItem.order;
+      if (
+        !REPLACEMENT_ELIGIBLE_ORDER_STATUSES.includes(order.status) ||
+        orderItem.fulfillmentStatus !== FulfillmentStatus.PENDING
+      ) {
+        throw new ConflictException(
+          'This order item can no longer be changed.',
+        );
+      }
+
+      const oldSubtotal = new Prisma.Decimal(orderItem.subtotal);
+      const oldTax = new Prisma.Decimal(orderItem.sellingPriceSnapshot)
+        .mul(orderItem.quantity)
+        .mul(orderItem.gstRateSnapshot)
+        .div(100);
+      let subtotalDelta = oldSubtotal.negated();
+      let taxDelta = oldTax.negated();
+
+      if (dto.accept) {
+        const replacementProduct = replacement.replacementStoreProduct;
+        const inventory = replacementProduct.inventory;
+        if (replacementProduct.trackInventory) {
+          if (!inventory || inventory.stockQuantity < orderItem.quantity) {
+            throw new ConflictException(
+              'The replacement is no longer in stock. Contact the store for another option.',
+            );
+          }
+          const changed = await tx.inventory.updateMany({
+            where: {
+              id: inventory.id,
+              version: inventory.version,
+              stockQuantity: { gte: orderItem.quantity },
+            },
+            data: {
+              stockQuantity: { decrement: orderItem.quantity },
+              version: { increment: 1 },
+              lastStockUpdate: new Date(),
+              updatedBy: userId,
+            },
+          });
+          if (changed.count !== 1) {
+            throw new ConflictException(
+              'Replacement stock changed. Refresh and try again.',
+            );
+          }
+          await tx.inventoryTransaction.create({
+            data: {
+              inventoryId: inventory.id,
+              transactionType: InventoryTransactionType.SALE,
+              quantity: orderItem.quantity,
+              balanceAfterTransaction:
+                inventory.stockQuantity - orderItem.quantity,
+              referenceType: InventoryReferenceType.ORDER,
+              referenceId: order.id,
+              source: `ORDER_REPLACEMENT:${replacement.id}`,
+              notes: 'Replacement item accepted by the customer',
+              createdBy: userId,
+            },
+          });
+        }
+
+        subtotalDelta = new Prisma.Decimal(replacement.replacementSubtotal).sub(
+          oldSubtotal,
+        );
+        const newTax = new Prisma.Decimal(
+          replacement.replacementSellingPriceSnapshot,
+        )
+          .mul(orderItem.quantity)
+          .mul(replacement.replacementGstRateSnapshot)
+          .div(100);
+        taxDelta = newTax.sub(oldTax);
+      }
+
+      const originalInventory = orderItem.storeProduct.inventory;
+      if (orderItem.storeProduct.trackInventory && originalInventory) {
+        const changed = await tx.inventory.updateMany({
+          where: {
+            id: originalInventory.id,
+            version: originalInventory.version,
+          },
+          data: {
+            stockQuantity: { increment: orderItem.quantity },
+            version: { increment: 1 },
+            lastStockUpdate: new Date(),
+            updatedBy: userId,
+          },
+        });
+        if (changed.count !== 1) {
+          throw new ConflictException(
+            'Original product stock changed. Refresh and try again.',
+          );
+        }
+        await tx.inventoryTransaction.create({
+          data: {
+            inventoryId: originalInventory.id,
+            transactionType: InventoryTransactionType.RETURN,
+            quantity: orderItem.quantity,
+            balanceAfterTransaction:
+              originalInventory.stockQuantity + orderItem.quantity,
+            referenceType: InventoryReferenceType.ORDER,
+            referenceId: order.id,
+            source: `ORDER_REPLACEMENT_RETURN:${replacement.id}`,
+            notes: dto.accept
+              ? 'Original item returned after replacement acceptance'
+              : 'Original item returned after the customer declined the replacement',
+            createdBy: userId,
+          },
+        });
+      }
+
+      const now = new Date();
+      await tx.orderItemReplacement.update({
+        where: { id: replacement.id },
+        data: {
+          status: dto.accept
+            ? ReplacementStatus.ACCEPTED
+            : ReplacementStatus.REJECTED,
+          customerResponse:
+            dto.customerResponse?.trim() ||
+            (dto.accept
+              ? 'Accepted the suggested replacement'
+              : 'Declined the suggested replacement'),
+          respondedAt: now,
+          updatedBy: userId,
+        },
+      });
+      await tx.orderItem.update({
+        where: { id: orderItem.id },
+        data: {
+          fulfillmentStatus: dto.accept
+            ? FulfillmentStatus.REPLACED
+            : FulfillmentStatus.CANCELLED,
+          updatedBy: userId,
+        },
+      });
+
+      const subtotal = new Prisma.Decimal(order.subtotal).add(subtotalDelta);
+      const taxAmount = new Prisma.Decimal(order.taxAmount).add(taxDelta);
+      const orderChanged = await tx.order.updateMany({
+        where: { id: order.id, version: order.version },
+        data: {
+          subtotal,
+          taxAmount,
+          totalAmount: subtotal
+            .sub(order.discountAmount)
+            .add(taxAmount)
+            .add(order.deliveryFee),
+          version: { increment: 1 },
+          updatedBy: userId,
+        },
+      });
+      if (orderChanged.count !== 1) {
+        throw new ConflictException(
+          'The order changed elsewhere. Refresh and try again.',
+        );
+      }
+
+      const result = await tx.order.findUnique({
+        where: { id: order.id },
+        include: ORDER_WITH_ITEMS_INCLUDE,
+      });
+      if (!result) throw new NotFoundException('Order not found');
+      return {
+        order: OrdersMapper.toResponse(result),
+        storeId: result.storeId,
+      };
+    });
+
+    this.orderUpdates.notifyOrderUpdated(
+      updated.order.userId,
+      updated.storeId,
+      orderId,
+    );
+    return updated.order;
   }
 
   async findAll(
@@ -567,9 +1107,7 @@ export class OrdersService {
         },
       });
 
-    return orders.map(
-      OrdersMapper.toResponse,
-    );
+    return orders.map((order) => OrdersMapper.toResponse(order));
   }
 
   async findOne(
@@ -604,7 +1142,7 @@ export class OrdersService {
     orderId: string,
     reason?: string,
   ): Promise<OrderResponseDto> {
-    return this.prisma.$transaction(
+    const updated = await this.prisma.$transaction(
       async (tx) => {
         const order =
           await tx.order.findFirst({
@@ -614,21 +1152,7 @@ export class OrdersService {
               deletedAt: null,
             },
 
-            include: {
-              ...ORDER_WITH_ITEMS_INCLUDE,
-
-              items: {
-                ...ORDER_WITH_ITEMS_INCLUDE.items,
-
-                include: {
-                  storeProduct: {
-                    include: {
-                      inventory: true,
-                    },
-                  },
-                },
-              },
-            },
+            include: ORDER_WITH_INVENTORY_INCLUDE,
           });
 
         if (!order) {
@@ -654,99 +1178,24 @@ export class OrdersService {
           );
         }
 
-        /*
-         * Restore inventory for tracked products.
-         *
-         * The order transaction and inventory
-         * restoration happen atomically.
-         */
-        for (const orderItem of order.items) {
-          const storeProduct =
-            orderItem.storeProduct;
-
-          if (!storeProduct) {
-            continue;
-          }
-
-          if (!storeProduct.trackInventory) {
-            continue;
-          }
-
-          const inventory =
-            storeProduct.inventory;
-
-          if (!inventory) {
-            continue;
-          }
-
-          const updatedInventory =
-            await tx.inventory.updateMany({
-              where: {
-                id:
-                  inventory.id,
-
-                version:
-                  inventory.version,
-              },
-
-              data: {
-                stockQuantity: {
-                  increment:
-                    orderItem.quantity,
-                },
-
-                version: {
-                  increment: 1,
-                },
-
-                lastStockUpdate:
-                  new Date(),
-
-                updatedBy:
-                  userId,
-              },
-            });
-
-          if (
-            updatedInventory.count !== 1
-          ) {
-            throw new ConflictException(
-              `Inventory changed while cancelling order ${order.orderNumber}. Please try again.`,
-            );
-          }
-
-          await tx.inventoryTransaction.create({
-            data: {
-              inventoryId:
-                inventory.id,
-
-              transactionType:
-                InventoryTransactionType.RETURN,
-
-              quantity:
-                orderItem.quantity,
-
-              balanceAfterTransaction:
-                inventory.stockQuantity +
-                orderItem.quantity,
-
-              referenceType:
-                InventoryReferenceType.ORDER,
-
-              referenceId:
-                order.id,
-
-              source:
-                'ORDER_CANCELLATION',
-
-              notes:
-                `Stock restored after order cancellation`,
-
-              createdBy:
-                userId,
-            },
-          });
-        }
+        await restoreOrderInventory(
+          tx,
+          order,
+          userId,
+          `ORDER_CANCELLATION:${order.id}`,
+          'Stock restored after order cancellation',
+        );
+        await tx.orderItemReplacement.updateMany({
+          where: {
+            orderItem: { orderId: order.id },
+            status: ReplacementStatus.PENDING,
+          },
+          data: {
+            status: ReplacementStatus.CANCELLED,
+            respondedAt: new Date(),
+            updatedBy: userId,
+          },
+        });
 
         await tx.order.update({
           where: {
@@ -807,6 +1256,40 @@ export class OrdersService {
         );
       },
     );
+    this.orderUpdates.notifyOrderUpdated(updated.userId, updated.storeId, orderId);
+    return updated;
+  }
+
+  private async resolveOwnStore(userId: string) {
+    const store = await this.prisma.store.findFirst({
+      where: { ownerId: userId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!store) throw new NotFoundException('Store not found');
+    return store;
+  }
+
+  private getVendorOrderTransitions(order: {
+    status: OrderStatus;
+    fulfillmentType: FulfillmentType;
+  }): OrderStatus[] {
+    switch (order.status) {
+      case OrderStatus.PENDING:
+        return [OrderStatus.CONFIRMED, OrderStatus.CANCELLED];
+      case OrderStatus.CONFIRMED:
+        return [OrderStatus.PREPARING, OrderStatus.CANCELLED];
+      case OrderStatus.PREPARING:
+        return [
+          order.fulfillmentType === FulfillmentType.PICKUP
+            ? OrderStatus.READY_FOR_PICKUP
+            : OrderStatus.OUT_FOR_DELIVERY,
+        ];
+      case OrderStatus.READY_FOR_PICKUP:
+      case OrderStatus.OUT_FOR_DELIVERY:
+        return [OrderStatus.DELIVERED, OrderStatus.FAILED];
+      default:
+        return [];
+    }
   }
 
   private async generateOrderNumber(

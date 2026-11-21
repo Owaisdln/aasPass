@@ -12,7 +12,11 @@ export const q = {
   products: queryOptions({ queryKey: ["vendor", "products"], queryFn: api.getStoreProducts }),
   inventory: queryOptions({ queryKey: ["vendor", "inventory"], queryFn: api.getInventory }),
   transactions: (id: string) => queryOptions({ queryKey: ["vendor", "transactions", id], queryFn: () => api.getTransactions(id) }),
-  orders: queryOptions({ queryKey: ["vendor", "orders"], queryFn: api.getOrders }),
+  orders: queryOptions({
+    queryKey: ["vendor", "orders"],
+    queryFn: api.getOrders,
+    refetchInterval: () => (api.isLiveMode() ? 5000 : false),
+  }),
   order: (id: string) => queryOptions({ queryKey: ["vendor", "order", id], queryFn: () => api.getOrder(id) }),
 };
 

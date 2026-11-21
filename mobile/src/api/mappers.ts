@@ -31,16 +31,32 @@ export const mapOrder = (order: OrderResponse, fallbackStoreId: string): DemoOrd
   serverId: order.id,
   orderNumber: order.orderNumber,
   storeId: order.storeId || fallbackStoreId,
-  items: order.items.map((item) => ({
-    productId: item.storeProductId,
-    quantity: item.quantity,
-  })),
-  lines: order.items.map((item) => ({
-    name: item.productNameSnapshot,
-    unit: item.unitSnapshot,
-    quantity: item.quantity,
-    price: Number(item.sellingPriceSnapshot),
-  })),
+  items: order.items
+    .filter((item) => item.fulfillmentStatus !== "CANCELLED")
+    .map((item) => {
+      const accepted = item.replacements.find(
+        (replacement) => replacement.status === "ACCEPTED",
+      );
+      return {
+        productId: accepted?.replacementStoreProductId ?? item.storeProductId,
+        quantity: item.quantity,
+      };
+    }),
+  lines: order.items
+    .filter((item) => item.fulfillmentStatus !== "CANCELLED")
+    .map((item) => {
+      const accepted = item.replacements.find(
+        (replacement) => replacement.status === "ACCEPTED",
+      );
+      return {
+        name: accepted?.replacementProductNameSnapshot ?? item.productNameSnapshot,
+        unit: accepted?.replacementUnitSnapshot ?? item.unitSnapshot,
+        quantity: item.quantity,
+        price: accepted
+          ? Number(accepted.replacementSellingPriceSnapshot)
+          : Number(item.sellingPriceSnapshot),
+      };
+    }),
   total: Number(order.totalAmount),
   subtotal: Number(order.subtotal),
   discountAmount: Number(order.discountAmount),
@@ -55,7 +71,24 @@ export const mapOrder = (order: OrderResponse, fallbackStoreId: string): DemoOrd
     method: "COD",
     status: order.paymentStatus === "PAID" ? "PAID" : "PENDING",
   },
-  replacements: [],
+  replacements: order.items.flatMap((item) =>
+    item.replacements.map((replacement) => ({
+      id: replacement.id,
+      originalProductId: replacement.originalStoreProductId,
+      replacementProductId: replacement.replacementStoreProductId,
+      quantity: item.quantity,
+      replacementPriceSnapshot: Number(replacement.replacementSellingPriceSnapshot),
+      replacementNameSnapshot: replacement.replacementProductNameSnapshot,
+      replacementUnitSnapshot: replacement.replacementUnitSnapshot,
+      merchantReason: replacement.merchantReason ?? "",
+      status: replacement.status,
+      requestedAt: replacement.requestedAt,
+      ...(replacement.respondedAt ? { respondedAt: replacement.respondedAt } : {}),
+      ...(replacement.customerResponse
+        ? { customerResponse: replacement.customerResponse }
+        : {}),
+    })),
+  ),
 });
 
 export const mapSession = (session: UserSessionResponse, index: number): Session => ({

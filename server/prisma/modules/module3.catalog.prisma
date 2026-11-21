@@ -301,6 +301,8 @@ model StoreProduct {
 
   sellingPrice Decimal @map("selling_price") @db.Decimal(10, 2)
 
+  imageKey String? @map("image_key") @db.VarChar(500)
+
   // Availability
   availabilityStatus AvailabilityStatus @default(AVAILABLE) @map("availability_status")
 

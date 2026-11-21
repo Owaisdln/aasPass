@@ -52,13 +52,13 @@ export default function DeliveryScreen() {
     if (settings.error)
       return (
         <>
-          <TopBar title="Delivery & pickup" back />
+          <TopBar title="Delivery & pickup" back backFallback="/(tabs)/store" />
           <ErrorNote message={settings.error.message} />
         </>
       );
     return (
       <>
-        <TopBar title="Delivery & pickup" back />
+        <TopBar title="Delivery & pickup" back backFallback="/(tabs)/store" />
         <Loading />
       </>
     );
@@ -97,7 +97,7 @@ export default function DeliveryScreen() {
 
   return (
     <Screen>
-      <TopBar title="Delivery & pickup" back />
+      <TopBar title="Delivery & pickup" back backFallback="/(tabs)/store" />
       <Section>
         <Card style={{ padding: 0 }}>
           <ToggleRow

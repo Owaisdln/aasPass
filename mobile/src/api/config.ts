@@ -27,6 +27,7 @@ export const normalizeApiUrl = (url: string): string => {
       .replace("localhost", "10.0.2.2")
       .replace("127.0.0.1", "10.0.2.2");
   }
+  if (Platform.OS === "web") return trimmed.replace("://localhost", "://127.0.0.1");
   return trimmed;
 };
 
@@ -55,7 +56,7 @@ export const initConnection = async (): Promise<Connection> => {
     if (raw) {
       const stored = JSON.parse(raw) as Partial<Connection>;
       const env = envConnection();
-      const storedApiUrl = (stored.apiUrl ?? env.apiUrl).replace(/\/$/, "");
+      const storedApiUrl = normalizeApiUrl((stored.apiUrl ?? env.apiUrl).replace(/\/$/, ""));
       const storedIsLocal = isLocalApiUrl(storedApiUrl);
       const envIsConfigured = Boolean(env.apiUrl);
       const shouldUseEnvironmentUrl =

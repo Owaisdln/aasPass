@@ -29,13 +29,16 @@ the same settings in **Connect to server**.
 ## Connection and demo mode
 
 The **Connect to server** screen stores the backend URL and Supabase settings on
-the device. Demo sign-in uses the backend's configured vendor demo credentials.
-Sample-store mode is an offline preview using in-memory sample data; changes in
-that mode are not written to the database.
+the device. With a backend URL configured, choosing a sample shop signs in to
+its mapped development account and uses the live API, so supported changes are
+saved to PostgreSQL. Without a backend URL, sample-store mode is an offline
+preview using in-memory data; changes in that mode are not written to the
+database. The backend's demo login is development-only.
 
-Live store, catalog, and inventory operations use the existing backend
-adapters. Store-side order queue data remains sample-only because the backend
-does not currently expose vendor order endpoints.
+Live store, catalog, inventory, and order operations use the existing backend
+adapters. Live vendor orders are scoped to the signed-in store and receive
+authenticated real-time updates; sample-store sessions continue using
+in-memory demo orders.
 
 Customer store and catalog screens subscribe to the backend's `/catalog`
 Socket.IO namespace. Successful store, hours, delivery, product, and stock

@@ -8,6 +8,7 @@ export class StoreProductResponseDto {
 
   mrp: string;
   sellingPrice: string;
+  imageKey: string | null;
 
   availabilityStatus: AvailabilityStatus;
   trackInventory: boolean;

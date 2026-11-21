@@ -31,7 +31,11 @@ const tabs: { key: string; label: string; statuses: OrderStatus[] }[] = [
 
 export default function OrdersScreen() {
   const [selected, setSelected] = useState("new");
-  const orders = useQuery({ queryKey: ["vendor", "orders"], queryFn: api.getOrders });
+  const orders = useQuery({
+    queryKey: ["vendor", "orders"],
+    queryFn: api.getOrders,
+    refetchInterval: api.isLiveMode() ? 5000 : false,
+  });
   const store = useQuery({ queryKey: ["vendor", "store"], queryFn: api.getMyStore });
   const list = orders.data ?? [];
   const tab = tabs.find((item) => item.key === selected) ?? tabs[0]!;
@@ -120,8 +124,9 @@ export default function OrdersScreen() {
       <Section>
         <Card style={{ backgroundColor: "#EDF5EF" }}>
           <Text style={{ color: palette.ink, fontSize: 12, lineHeight: 18 }}>
-            Sample orders are for preview only. Store-side orders are not yet available from the
-            live backend.
+            {api.isLiveMode()
+              ? "Live orders appear here as soon as customers place them."
+              : "Sample orders are for preview only. Connect to the live server to receive customer orders."}
           </Text>
         </Card>
       </Section>

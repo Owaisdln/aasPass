@@ -52,7 +52,7 @@ export default function HoursScreen() {
 
   return (
     <Screen>
-      <TopBar title="Opening hours" back />
+      <TopBar title="Opening hours" back backFallback="/(tabs)/store" />
       {hours.isLoading ? (
         <Loading />
       ) : hours.error ? (

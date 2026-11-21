@@ -55,6 +55,14 @@ export default function StoreScreen() {
     (input: UpdateStoreInput) => api.updateStore(input),
     "Store profile updated",
   );
+  const availability = useVendorMutation(
+    (isActive: boolean) => api.setStoreActive(isActive),
+    "Store listing updated",
+  );
+  const operatingStatus = useVendorMutation(
+    (isOpen: boolean) => api.setStoreOpen(isOpen),
+    "Shop status updated",
+  );
 
   if (store.isLoading)
     return (
@@ -152,7 +160,11 @@ export default function StoreScreen() {
                 <Text style={{ marginTop: 4, color: palette.muted, fontSize: 12 }}>
                   {store.data.status === "ACTIVE"
                     ? "Live on aasPass"
-                    : store.data.status.replaceAll("_", " ")}{" "}
+                    : store.data.status === "TEMPORARILY_CLOSED"
+                      ? "Inactive · visible to customers as closed"
+                      : store.data.status === "PENDING"
+                        ? "Not live yet"
+                        : store.data.status.replaceAll("_", " ")}{" "}
                   · {store.data.isOpen ? "Open now" : "Closed now"}
                 </Text>
               </View>
@@ -165,6 +177,64 @@ export default function StoreScreen() {
                 </Text>
               </Pressable>
             </View>
+            {["PENDING", "ACTIVE", "TEMPORARILY_CLOSED"].includes(store.data.status) ? (
+              <View style={{ marginTop: 14 }}>
+                {store.data.status !== "ACTIVE" &&
+                store.data.verificationStatus === "REJECTED" ? (
+                  <Text style={{ marginBottom: 10, color: palette.danger, fontSize: 12 }}>
+                    This shop cannot go live because its verification was rejected.
+                  </Text>
+                ) : (
+                  <>
+                    {store.data.status === "PENDING" ? (
+                      <Text style={{ marginBottom: 10, color: palette.muted, fontSize: 12 }}>
+                        Go live to list your shop and products in the customer app.
+                      </Text>
+                    ) : store.data.status === "TEMPORARILY_CLOSED" ? (
+                      <Text style={{ marginBottom: 10, color: palette.muted, fontSize: 12 }}>
+                        Customers can still see your shop and products while it is inactive.
+                      </Text>
+                    ) : (
+                      <Text style={{ marginBottom: 10, color: palette.muted, fontSize: 12 }}>
+                        Setting your shop inactive keeps it visible to customers as closed.
+                      </Text>
+                    )}
+                    <ActionButton
+                      title={
+                        availability.isPending
+                          ? "Updating…"
+                          : store.data.status === "ACTIVE"
+                            ? "Set shop inactive"
+                            : "Make shop live"
+                      }
+                      secondary={store.data.status === "ACTIVE"}
+                      disabled={availability.isPending}
+                      onPress={() => availability.mutate(store.data?.status !== "ACTIVE")}
+                    />
+                  </>
+                )}
+              </View>
+            ) : null}
+            {store.data.status === "ACTIVE" &&
+            store.data.verificationStatus !== "REJECTED" ? (
+              <View style={{ marginTop: 14 }}>
+                <Text style={{ marginBottom: 10, color: palette.muted, fontSize: 12 }}>
+                  Go online to accept orders, or offline to pause them. This does not change your shop listing.
+                </Text>
+                <ActionButton
+                  title={
+                    operatingStatus.isPending
+                      ? "Updating…"
+                      : store.data.isOpen
+                        ? "Go offline"
+                        : "Go online"
+                  }
+                  secondary={store.data.isOpen}
+                  disabled={operatingStatus.isPending}
+                  onPress={() => operatingStatus.mutate(!store.data?.isOpen)}
+                />
+              </View>
+            ) : null}
             {editing ? (
               <View style={{ marginTop: 16 }}>
                 {fields.map((field) => (

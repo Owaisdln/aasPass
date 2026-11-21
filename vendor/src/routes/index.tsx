@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { demoLogin, listDemoUsers, signInWithPassword } from "@/features/vendor/api/auth";
 import { setApiAccessToken } from "@/features/vendor/api/client";
 import { isApiConfigured, isAuthConfigured } from "@/features/vendor/api/config";
+import { demoVendorShops } from "@/features/vendor/demo-data";
 import { Brand, PhoneFrame } from "@/features/vendor/components";
 import { useSession } from "@/features/vendor/session";
 
@@ -81,6 +82,51 @@ function SignIn() {
           )}
         </form>
 
+        <section className="mt-5">
+          <p className="text-sm font-extrabold">{apiReady ? "Test shops · database-backed" : "Test shops · local preview"}</p>
+          <p className="mb-3 text-xs text-muted-foreground">
+            {apiReady
+              ? "Changes are saved through the development server."
+              : "Offline preview only; changes are not saved to the database."}
+          </p>
+          <div className="space-y-2">
+            {demoVendorShops.map((shop) => (
+              <button
+                key={shop.id}
+                disabled={!!busy}
+                onClick={() => run(shop.id, async () => {
+                  if (apiReady) {
+                    const res = await demoLogin(shop.databaseOwnerEmail);
+                    setApiAccessToken(res.access_token);
+                    const account = demoUsers.data?.find((user) => user.email === res.user.email);
+                    signIn({
+                      mode: "live",
+                      email: res.user.email,
+                      name: [account?.firstName, account?.lastName].filter(Boolean).join(" ") || shop.ownerName,
+                    }, res.access_token);
+                    return;
+                  }
+                  signIn({
+                    mode: "demo",
+                    email: shop.email,
+                    name: shop.ownerName,
+                    demoShopId: shop.id,
+                  });
+                })}
+                className="flex w-full items-center gap-3 rounded-lg border bg-card px-3 py-3 text-left hover:border-primary"
+              >
+                <Store className="h-5 w-5 shrink-0 text-primary" />
+                <span>
+                  <span className="block text-sm font-bold">{shop.store.name}</span>
+                  <span className="block text-xs text-muted-foreground">{apiReady ? shop.databaseOwnerEmail : `${shop.ownerName} · ${shop.email}`}</span>
+                  <span className="block text-xs text-muted-foreground">{apiReady ? "Database-backed demo" : "Local sample data"} · {shop.store.city}</span>
+                </span>
+                {busy === shop.id && <Loader2 className="ml-auto h-4 w-4 animate-spin" />}
+              </button>
+            ))}
+          </div>
+        </section>
+
         {apiReady && demoUsers.data && demoUsers.data.length > 0 && (
           <div className="mt-6">
             <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-muted-foreground">Test accounts on your server</p>
@@ -99,12 +145,6 @@ function SignIn() {
             </div>
           </div>
         )}
-
-        <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" /></div>
-        <Button variant="outline" size="lg" className="w-full font-bold" disabled={!!busy}
-          onClick={() => run("demo", async () => signIn({ mode: "demo", email: "owner@sharmafresh.in", name: "Rakesh Sharma" }))}>
-          <Store className="h-4 w-4" /> Explore a sample store
-        </Button>
 
         <Link to="/connect" className="mt-auto flex items-center justify-center gap-1.5 pt-8 text-xs font-bold text-muted-foreground hover:text-foreground">
           <Settings2 className="h-3.5 w-3.5" /> Connection settings

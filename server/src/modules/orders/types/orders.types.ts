@@ -5,6 +5,18 @@ export const ORDER_WITH_ITEMS_INCLUDE = {
     orderBy: {
       createdAt: 'asc',
     },
+    include: {
+      replacements: {
+        orderBy: {
+          requestedAt: 'desc',
+        },
+      },
+    },
+  },
+  payment: {
+    select: {
+      paymentMethod: true,
+    },
   },
 } as const satisfies Prisma.OrderInclude;
 

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
   Outlet,
   Link,
@@ -14,6 +14,8 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import { useSession } from "@/features/vendor/session";
+import { toast } from "sonner";
+import * as api from "@/features/vendor/api/vendor";
 
 function NotFoundComponent() {
   return (
@@ -124,9 +126,32 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <OrderUpdatesListener />
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
       <Toaster position="top-center" richColors />
     </QueryClientProvider>
   );
+}
+
+function OrderUpdatesListener() {
+  const client = useQueryClient();
+
+  useEffect(
+    () =>
+      api.subscribeToOrderUpdates(
+        () => {
+          void client.invalidateQueries({ queryKey: ["vendor"] });
+        },
+        () => {
+          void client.invalidateQueries({ queryKey: ["vendor"] });
+          toast.success("New customer order", {
+            description: "Open Orders to accept, reject, or suggest a replacement.",
+          });
+        },
+      ),
+    [client],
+  );
+
+  return null;
 }

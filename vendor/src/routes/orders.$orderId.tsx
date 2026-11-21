@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Banknote, MapPin, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import * as api from "@/features/vendor/api/vendor";
@@ -24,7 +25,26 @@ export const Route = createFileRoute("/orders/$orderId")({
 function OrderDetail() {
   const { orderId } = Route.useParams();
   const order = useQuery(q.order(orderId));
+  const products = useQuery(q.products);
+  const masterProducts = useQuery(q.master);
+  const inventory = useQuery(q.inventory);
+  const [replacementChoices, setReplacementChoices] = useState<Record<string, string>>({});
   const move = useVendorMutation(({ status }: { status: OrderStatus }) => api.setOrderStatus(orderId, status));
+  const suggestReplacement = useVendorMutation(
+    ({
+      orderItemId,
+      replacementStoreProductId,
+    }: {
+      orderItemId: string;
+      replacementStoreProductId: string;
+    }) =>
+      api.proposeOrderItemReplacement(
+        orderId,
+        orderItemId,
+        replacementStoreProductId,
+      ),
+    "Replacement request sent to the customer",
+  );
   const cod = useVendorMutation(() => api.markCodPaid(orderId), "Cash payment recorded");
 
   if (order.isLoading) return <><TopBar title="Order" back="/orders" /><Loading /></>;
@@ -42,16 +62,57 @@ function OrderDetail() {
       <div className="pb-28">
         <Section title={`Items (${o.items.length})`}>
           <Card className="divide-y p-0">
-            {o.items.map((i) => (
-              <div key={i.id} className="flex items-start gap-3 p-3">
-                <span className="grid h-7 w-7 shrink-0 place-items-center rounded bg-accent text-sm font-extrabold text-accent-foreground">{i.quantity}×</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold leading-snug">{i.productNameSnapshot}</p>
-                  <p className="text-xs text-muted-foreground">{i.unitSnapshot} · {formatINR(i.sellingPriceSnapshot)} each</p>
+            {o.items.map((i) => {
+              const choices = (products.data ?? []).filter((product) => {
+                if (product.id === i.storeProductId || product.availabilityStatus !== "AVAILABLE") {
+                  return false;
+                }
+                if (!product.trackInventory) return true;
+                const stock = inventory.data?.find((row) => row.storeProductId === product.id);
+                return (stock?.stockQuantity ?? 0) >= i.quantity;
+              });
+              const replacement = i.replacements?.[0];
+              return (
+                <div key={i.id} className="flex items-start gap-3 p-3">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded bg-accent text-sm font-extrabold text-accent-foreground">{i.quantity}×</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold leading-snug">{i.productNameSnapshot}</p>
+                    <p className="text-xs text-muted-foreground">{i.unitSnapshot} · {formatINR(i.sellingPriceSnapshot)} each</p>
+                    {i.fulfillmentStatus === "CANCELLED" && <p className="mt-1 text-xs text-destructive">Removed from this order</p>}
+                    {replacement && (
+                      <p className="mt-1 text-xs text-offer-foreground">
+                        {replacement.status === "PENDING" ? "Waiting for customer" : replacement.status}: {replacement.replacementProductNameSnapshot}
+                      </p>
+                    )}
+                    {api.isLiveMode() && i.fulfillmentStatus === "PENDING" && !replacement && ["PENDING", "CONFIRMED", "PREPARING"].includes(o.status) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label={`Replacement for ${i.productNameSnapshot}`}
+                          className="max-w-full rounded-md border bg-background px-2 py-1 text-xs"
+                          value={replacementChoices[i.id] ?? ""}
+                          onChange={(event) => setReplacementChoices((current) => ({ ...current, [i.id]: event.target.value }))}
+                        >
+                          <option value="">Suggest a replacement…</option>
+                          {choices.map((product) => {
+                            const master = masterProducts.data?.find((candidate) => candidate.id === product.masterProductId);
+                            return <option key={product.id} value={product.id}>{master?.name ?? "Store product"} · {formatINR(Number(product.sellingPrice))}</option>;
+                          })}
+                        </select>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!replacementChoices[i.id] || suggestReplacement.isPending}
+                          onClick={() => suggestReplacement.mutate({ orderItemId: i.id, replacementStoreProductId: replacementChoices[i.id]! })}
+                        >
+                          Send suggestion
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-sm font-bold">{formatINR(i.subtotal)}</p>
                 </div>
-                <p className="text-sm font-bold">{formatINR(i.subtotal)}</p>
-              </div>
-            ))}
+              );
+            })}
           </Card>
         </Section>
         <Section title="Bill">
@@ -66,7 +127,7 @@ function OrderDetail() {
               <span className={o.paymentStatus === "PAID" ? "font-extrabold text-primary" : "font-extrabold text-offer-foreground"}>
                 {o.paymentStatus === "PAID" ? "Paid" : "To collect"}</span>
             </div>
-            {o.paymentMethod === "COD" && o.paymentStatus !== "PAID" && ["OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED"].includes(o.status) && (
+            {!api.isLiveMode() && o.paymentMethod === "COD" && o.paymentStatus !== "PAID" && ["OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED"].includes(o.status) && (
               <Button variant="outline" size="sm" className="mt-2 w-full" disabled={cod.isPending} onClick={() => cod.mutate(undefined)}>
                 <Banknote className="h-4 w-4" /> Cash received
               </Button>

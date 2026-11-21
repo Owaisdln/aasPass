@@ -15,7 +15,7 @@ import {
 import { colors } from "../src/theme";
 import { logoMark } from "../src/data";
 import { useAppStore } from "../src/store";
-import { subscribeToCatalogUpdates } from "../src/api/realtime";
+import { subscribeToCatalogUpdates, subscribeToOrderUpdates } from "../src/api/realtime";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,6 +47,9 @@ export default function RootLayout() {
       void queryClient.invalidateQueries({ queryKey: ["stores"] });
       void queryClient.invalidateQueries({ queryKey: ["products"] });
     });
+    const stopOrderUpdates = subscribeToOrderUpdates(() => {
+      void useAppStore.getState().syncOrders();
+    });
 
     // Start splash screen animation
     Animated.parallel([
@@ -77,6 +80,7 @@ export default function RootLayout() {
 
     return () => {
       stopCatalogUpdates();
+      stopOrderUpdates();
       clearTimeout(timer);
     };
   }, [fadeAnim, scaleAnim, textFadeAnim]);

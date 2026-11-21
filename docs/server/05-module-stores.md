@@ -8,7 +8,7 @@
 
 The `StoresModule` exposes **store owner self-management endpoints**. A single authenticated user owns at most one store. The module covers four sub-domains:
 
-1. **Core store** — create, read, and update store profile (`POST /stores`, `GET /stores/me`, `PATCH /stores/me`)
+1. **Core store** — create, read, and update store profile, owner-controlled listing availability, and manual online/offline status (`POST /stores`, `GET /stores/me`, `PATCH /stores/me`, `PATCH /stores/me/availability`, `PATCH /stores/me/open-status`)
 2. **Operating hours** — read and bulk-replace weekly schedule (`GET /stores/me/hours`, `PUT /stores/me/hours`)
 3. **Delivery settings** — read and upsert delivery configuration (`GET /stores/me/delivery-settings`, `PATCH /stores/me/delivery-settings`)
 4. **Gallery images** — full CRUD on the store image gallery (`GET /stores/me/images`, `POST /stores/me/images`, `PATCH /stores/me/images/:imageId/order`, `DELETE /stores/me/images/:imageId`)
@@ -468,6 +468,22 @@ Creates a new store owned by the authenticated user. One user can own at most on
 
 Returns the full profile of the authenticated user's store.
 
+### `PATCH /stores/me/availability`
+
+| Property | Value |
+|---|---|
+| **Controller** | `StoresController` |
+| **Guard** | `SupabaseAuthGuard` |
+| **Auth Required** | Yes |
+| **Request Body** | `{ "isActive": boolean }` |
+| **Response** | `StoreResponseDto` |
+
+The authenticated owner may make a pending, active, or temporarily closed store active, or pause an active store as `TEMPORARILY_CLOSED`. Pending stores become customer-visible only when their owner activates them. Temporarily closed stores remain listed with their products and are presented as closed. Owners cannot activate stores with rejected verification or reactivate suspended or permanently closed stores. Every successful status change publishes a catalog update event.
+
+### `PATCH /stores/me/open-status`
+
+The authenticated owner can manually set `isOpen` to `true` or `false` to accept or pause orders without changing the store's listing status. Only an active store without rejected verification can be opened. The change publishes a catalog update event, and customers see the shop's online/offline state.
+
 **Error Responses:**
 
 | Status | Condition |
@@ -476,6 +492,8 @@ Returns the full profile of the authenticated user's store.
 | `404 Not Found` | Authenticated user does not own a store |
 
 ---
+
+**Additional error:** `409 Conflict` when the store is suspended, permanently closed, pending deactivation, or has rejected verification.
 
 ### `PATCH /stores/me`
 

@@ -1,12 +1,10 @@
-import { OrderItem } from '@prisma/client';
-
 import { OrderItemResponseDto } from '../dto/order-item-response.dto';
 import { OrderResponseDto } from '../dto/order-response.dto';
-import { OrderWithItems } from '../types/orders.types';
+import type { OrderWithItems } from '../types/orders.types';
 
 export class OrdersMapper {
   static toItemResponse(
-    item: OrderItem,
+    item: OrderWithItems['items'][number],
   ): OrderItemResponseDto {
     return {
       id: item.id,
@@ -28,6 +26,28 @@ export class OrdersMapper {
 
       fulfillmentStatus: item.fulfillmentStatus,
 
+      replacements: item.replacements.map((replacement) => ({
+        id: replacement.id,
+        originalStoreProductId: item.storeProductId,
+        replacementStoreProductId: replacement.replacementStoreProductId,
+        status: replacement.status,
+        replacementProductNameSnapshot:
+          replacement.replacementProductNameSnapshot,
+        replacementUnitSnapshot: replacement.replacementUnitSnapshot,
+        replacementMrpSnapshot: Number(replacement.replacementMrpSnapshot),
+        replacementSellingPriceSnapshot: Number(
+          replacement.replacementSellingPriceSnapshot,
+        ),
+        replacementGstRateSnapshot: Number(
+          replacement.replacementGstRateSnapshot,
+        ),
+        replacementSubtotal: Number(replacement.replacementSubtotal),
+        merchantReason: replacement.merchantReason,
+        customerResponse: replacement.customerResponse,
+        requestedAt: replacement.requestedAt,
+        respondedAt: replacement.respondedAt,
+      })),
+
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };
@@ -47,6 +67,7 @@ export class OrdersMapper {
 
       status: order.status,
       paymentStatus: order.paymentStatus,
+      paymentMethod: order.payment?.paymentMethod ?? null,
       fulfillmentType: order.fulfillmentType,
 
       subtotal: Number(order.subtotal),

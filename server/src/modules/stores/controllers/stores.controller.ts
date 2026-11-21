@@ -6,6 +6,8 @@ import {
   Patch,
   Post,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 
 import { AuthenticatedUser } from '../../auth/decorators/authenticated-user.decorator';
@@ -15,6 +17,8 @@ import { CurrentUser } from '../../../common/identity/current-user.model';
 
 import { CreateStoreDto } from '../dto/create-store.dto';
 import { StoreResponseDto } from '../dto/store-response.dto';
+import { UpdateStoreAvailabilityDto } from '../dto/update-store-availability.dto';
+import { UpdateStoreOpenStatusDto } from '../dto/update-store-open-status.dto';
 import { UpdateStoreDto } from '../dto/update-store.dto';
 import { StoresService } from '../services/stores.service';
 
@@ -58,6 +62,36 @@ export class StoresController {
   ): Promise<StoreResponseDto> {
     return this.storesService.getMyStore(
       currentUser.id,
+    );
+  }
+
+  @Patch('me/availability')
+  @UseGuards(SupabaseAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async updateMyAvailability(
+    @AuthenticatedUser()
+    currentUser: CurrentUser,
+    @Body()
+    dto: UpdateStoreAvailabilityDto,
+  ): Promise<StoreResponseDto> {
+    return this.storesService.updateMyAvailability(
+      currentUser.id,
+      dto.isActive,
+    );
+  }
+
+  @Patch('me/open-status')
+  @UseGuards(SupabaseAuthGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async updateMyOpenStatus(
+    @AuthenticatedUser()
+    currentUser: CurrentUser,
+    @Body()
+    dto: UpdateStoreOpenStatusDto,
+  ): Promise<StoreResponseDto> {
+    return this.storesService.updateMyOpenStatus(
+      currentUser.id,
+      dto.isOpen,
     );
   }
 

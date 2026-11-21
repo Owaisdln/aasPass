@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
+import * as api from "@/features/vendor/api/vendor";
 import { Card, ErrorNote, Loading, Note, OrderPill, Section, TopBar, VendorScreen, timeAgo } from "@/features/vendor/components";
 import type { Order, OrderStatus } from "@/features/vendor/model";
 import { q } from "@/features/vendor/queries";
@@ -67,7 +68,11 @@ function OrdersScreen() {
         </Section>
       )}
       <Section>
-        <Note>Sample orders. Your server doesn't send orders to stores yet, so this list shows example orders until that's added.</Note>
+        <Note>
+          {api.isLiveMode()
+            ? "Live orders update automatically when customers place or change an order."
+            : "Sample orders are preview-only. Connect to the live server to receive customer orders."}
+        </Note>
       </Section>
     </>
   );

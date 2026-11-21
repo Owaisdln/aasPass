@@ -25,13 +25,13 @@ The Store module handles vendor registration and management within the marketpla
 > All enums are mapped to snake_case PostgreSQL enum types via `@@map`.
 
 ### `StoreStatus` → `store_status`
-Tracks the operational state of a store. Managed by the platform admin.
+Tracks the operational and listing state of a store. Owners control activation and temporary deactivation for stores they own; the platform retains control of suspension and permanent closure.
 
 | Value | Description |
 |---|---|
-| `PENDING` | Store registered but not yet approved |
-| `ACTIVE` | Store is live and operational |
-| `TEMPORARILY_CLOSED` | Store owner has paused operations |
+| `PENDING` | Store registered but not yet made live by its owner |
+| `ACTIVE` | Store is live and listed for customers |
+| `TEMPORARILY_CLOSED` | Owner deactivated the listing; customers can still see it as closed |
 | `SUSPENDED` | Store suspended by admin (policy violation) |
 | `CLOSED` | Store permanently closed |
 
@@ -69,33 +69,22 @@ Store availability is evaluated using three independent layers of responsibility
 
 | State Field | Scope & Responsibility | Controlled By |
 |---|---|---|
-| `Store.status` | **Platform / Admin Lifecycle** — Controls whether the store is approved and live. | Platform Admin |
-| `Store.isOpen` | **Manual Merchant Override** — Real-time toggle to temporarily pause orders (e.g. rush hours, kitchen break). | Merchant |
-| `StoreHour` | **Scheduled Business Hours** — Weekly schedule defining opening/closing times per weekday. | Merchant |
+| `Store.status` | **Listing Lifecycle** — Controls whether the store is listed and can accept orders. | Owner controls activation and temporary deactivation; platform controls suspension and permanent closure |
+| `Store.isOpen` | **Manual Online/Offline Status** — Owner-controlled, real-time status that determines whether the active store accepts orders. | Merchant |
+| `StoreHour` | **Optional Published Business Hours** — Weekly schedule information; the owner’s manual online/offline status controls current availability. | Merchant |
 
 ### Single Source of Truth — Checkout Evaluation Rule
 
-For a customer to place an order, **all three** conditions must be satisfied simultaneously:
+For a customer to place an order, the store must be active and manually online:
 
 ```
 CanCheckout = (Store.status == ACTIVE)
  AND (Store.isOpen == true)
- AND (CurrentTime is within today's StoreHour window)
 ```
 
 ```typescript
 function isStoreAcceptingOrders(store: Store, storeHours: StoreHour[], now: Date = new Date()): boolean {
- if (store.status !== StoreStatus.ACTIVE) return false;
- if (!store.isOpen) return false;
-
- const currentDay = getWeekDayEnum(now);
- const todayHours = storeHours.find((h) => h.weekDay === currentDay);
-
- if (!todayHours || todayHours.isClosed) return false;
- if (!todayHours.openingTime || !todayHours.closingTime) return false;
-
- const currentTimeStr = formatTime(now); // "HH:mm:ss"
- return currentTimeStr >= todayHours.openingTime && currentTimeStr <= todayHours.closingTime;
+ return store.status === StoreStatus.ACTIVE && store.isOpen;
 }
 ```
 

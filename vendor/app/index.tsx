@@ -4,7 +4,8 @@ import { Link, Redirect, router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { demoLogin, listDemoUsers, signInWithPassword } from "../src/features/vendor/api/auth";
 import { isApiConfigured, isAuthConfigured } from "../src/features/vendor/api/config";
-import { setApiAccessToken } from "../src/features/vendor/api/client";
+import { ApiError, setApiAccessToken } from "../src/features/vendor/api/client";
+import { demoVendorShops } from "../src/features/vendor/demo-data";
 import { useSession } from "../src/features/vendor/session";
 import { ActionButton, Card, ErrorNote, Field, Loading, palette, Screen } from "../src/native/ui";
 import aasPassMark from "../src/assets/aaspass-mark.png";
@@ -22,6 +23,10 @@ export default function SignInScreen() {
     enabled: apiReady,
     retry: false,
   });
+  const demoUsersError =
+    demoUsers.error instanceof ApiError && demoUsers.error.status === 404
+      ? "This server does not provide test accounts. Check the API address in Connection settings and ensure it points to the current aasPass backend. You can still sign in with email or explore the local sample store."
+      : demoUsers.error?.message;
 
   useEffect(() => {
     if (hydrated && session) router.replace("/(tabs)/orders");
@@ -119,6 +124,71 @@ export default function SignInScreen() {
             </Text>
           )}
 
+          <View style={{ marginTop: 16 }}>
+            <Text
+              style={{
+                marginBottom: 4,
+                color: palette.ink,
+                fontSize: 14,
+                fontWeight: "900",
+              }}
+            >
+              {apiReady ? "TEST SHOPS · DATABASE-BACKED" : "TEST SHOPS · LOCAL PREVIEW"}
+            </Text>
+            <Text style={{ marginBottom: 10, color: palette.muted, fontSize: 12 }}>
+              {apiReady
+                ? "Changes are saved through the development server."
+                : "Offline preview only; changes are not saved to the database."}
+            </Text>
+            {demoVendorShops.map((shop) => (
+              <Pressable
+                key={shop.id}
+                disabled={busy}
+                onPress={() =>
+                  void run(async () => {
+                    if (apiReady) {
+                      const result = await demoLogin(shop.databaseOwnerEmail);
+                      setApiAccessToken(result.access_token);
+                      const account = demoUsers.data?.find(
+                        (user) => user.email === result.user.email,
+                      );
+                      signIn(
+                        {
+                          mode: "live",
+                          email: result.user.email,
+                          name:
+                            [account?.firstName, account?.lastName].filter(Boolean).join(" ") ||
+                            shop.ownerName,
+                        },
+                        result.access_token,
+                      );
+                      return;
+                    }
+                    signIn({
+                      mode: "demo",
+                      email: shop.email,
+                      name: shop.ownerName,
+                      demoShopId: shop.id,
+                    });
+                  })
+                }
+                style={{ marginBottom: 8 }}
+              >
+                <Card style={{ padding: 12 }}>
+                  <Text style={{ color: palette.ink, fontSize: 14, fontWeight: "800" }}>
+                    {shop.store.name}
+                  </Text>
+                  <Text style={{ marginTop: 2, color: palette.muted, fontSize: 12 }}>
+                    {apiReady ? shop.databaseOwnerEmail : `${shop.ownerName} · ${shop.email}`}
+                  </Text>
+                  <Text style={{ marginTop: 4, color: palette.primary, fontSize: 11 }}>
+                    {apiReady ? "Database-backed demo" : "Local sample data"} · {shop.store.city}
+                  </Text>
+                </Card>
+              </Pressable>
+            ))}
+          </View>
+
           {apiReady && (
             <View style={{ marginTop: 24 }}>
               <Text
@@ -133,7 +203,7 @@ export default function SignInScreen() {
                 TEST ACCOUNTS ON YOUR SERVER
               </Text>
               {demoUsers.isLoading ? <Loading /> : null}
-              {demoUsers.error ? <ErrorNote message={demoUsers.error.message} /> : null}
+              {demoUsersError ? <ErrorNote message={demoUsersError} /> : null}
               {(demoUsers.data ?? []).map((user) => (
                 <Pressable
                   key={user.id}
@@ -168,18 +238,6 @@ export default function SignInScreen() {
             </View>
           )}
 
-          <View style={{ alignItems: "center", marginVertical: 18 }}>
-            <Text style={{ color: palette.muted, fontSize: 12 }}>OR USE A LOCAL WALKTHROUGH</Text>
-          </View>
-          <ActionButton
-            title="Explore a sample store"
-            secondary
-            disabled={busy}
-            onPress={() => {
-              signIn({ mode: "demo", email: "owner@sharmafresh.in", name: "Rakesh Sharma" });
-              router.replace("/(tabs)/orders");
-            }}
-          />
           {error ? (
             <View style={{ marginTop: 12 }}>
               <ErrorNote message={error} />

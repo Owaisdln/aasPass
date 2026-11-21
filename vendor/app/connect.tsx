@@ -49,7 +49,7 @@ export default function ConnectionScreen() {
 
   return (
     <Screen>
-      <TopBar title="Connection" back />
+      <TopBar title="Connection" back backFallback="/" />
       <Section>
         <Field
           label="Server address"

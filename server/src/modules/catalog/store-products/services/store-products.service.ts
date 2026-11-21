@@ -1,12 +1,18 @@
 import {
+  InternalServerErrorException,
+  BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 
 import { AvailabilityStatus, Prisma, StoreProduct } from '@prisma/client';
 
 import { PrismaService } from '../../../../infrastructure/prisma/prisma.service';
+import { SupabaseService } from '../../../../infrastructure/supabase/supabase.service';
 import { CatalogUpdatesGateway } from '../../../realtime/catalog-updates.gateway';
 
 import { CreateStoreProductDto } from '../dto/create-store-product.dto';
@@ -16,9 +22,13 @@ import { StoreProductMapper } from '../mappers/store-product.mapper';
 
 @Injectable()
 export class StoreProductsService {
+  private readonly logger = new Logger(StoreProductsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalogUpdates: CatalogUpdatesGateway,
+    private readonly supabase: SupabaseService,
+    private readonly config: ConfigService,
   ) {}
 
   async create(
@@ -149,6 +159,107 @@ export class StoreProductsService {
     return StoreProductMapper.toResponse(updated);
   }
 
+  async uploadImage(
+    userId: string,
+    id: string,
+    file: Express.Multer.File,
+  ): Promise<StoreProductResponseDto> {
+    const store = await this.resolveOwnStore(userId);
+    const existing = await this.findStoreProduct(id, store.id);
+    const extensionByType: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+    };
+    const extension = extensionByType[file.mimetype];
+
+    if (
+      !extension ||
+      !file.buffer?.length ||
+      !this.hasValidImageSignature(file.buffer, file.mimetype)
+    ) {
+      throw new BadRequestException('The uploaded image is invalid.');
+    }
+
+    const objectKey = `store-products/${store.id}/${id}/${randomUUID()}.${extension}`;
+    const bucket = this.config.getOrThrow<string>('supabase.catalogBucket');
+    const { error: uploadError } = await this.supabase
+      .getAdminClient()
+      .storage.from(bucket)
+      .upload(objectKey, file.buffer, {
+        contentType: file.mimetype,
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw new InternalServerErrorException(
+        `Product image upload failed: ${uploadError.message}`,
+      );
+    }
+
+    let updated: StoreProduct;
+    try {
+      updated = await this.prisma.storeProduct.update({
+        where: { id: existing.id },
+        data: { imageKey: objectKey, updatedBy: userId },
+      });
+    } catch (error) {
+      const { error: cleanupError } = await this.supabase
+        .getAdminClient()
+        .storage.from(bucket)
+        .remove([objectKey]);
+      if (cleanupError) {
+        this.logger.error(
+          `Could not remove orphaned product image ${objectKey}: ${cleanupError.message}`,
+        );
+      }
+      throw error;
+    }
+
+    if (existing.imageKey) {
+      const { error: removeError } = await this.supabase
+        .getAdminClient()
+        .storage.from(bucket)
+        .remove([existing.imageKey]);
+      if (removeError) {
+        this.logger.warn(
+          `Could not remove replaced product image ${existing.imageKey}: ${removeError.message}`,
+        );
+      }
+    }
+
+    this.catalogUpdates.notifyCatalogUpdated();
+    return StoreProductMapper.toResponse(updated);
+  }
+
+  async removeImage(userId: string, id: string): Promise<void> {
+    const store = await this.resolveOwnStore(userId);
+    const existing = await this.findStoreProduct(id, store.id);
+
+    if (!existing.imageKey) {
+      return;
+    }
+
+    await this.prisma.storeProduct.update({
+      where: { id: existing.id },
+      data: { imageKey: null, updatedBy: userId },
+    });
+
+    const bucket = this.config.getOrThrow<string>('supabase.catalogBucket');
+    const { error } = await this.supabase
+      .getAdminClient()
+      .storage.from(bucket)
+      .remove([existing.imageKey]);
+    if (error) {
+      this.logger.warn(
+        `Product photo ${existing.imageKey} was unlinked but could not be removed from storage: ${error.message}`,
+      );
+    }
+
+    this.catalogUpdates.notifyCatalogUpdated();
+  }
+
   async remove(userId: string, id: string): Promise<void> {
     const store = await this.resolveOwnStore(userId);
 
@@ -168,6 +279,17 @@ export class StoreProductsService {
       });
     } catch (error) {
       this.handlePrismaError(error);
+    }
+    if (existing.imageKey) {
+      const { error } = await this.supabase
+        .getAdminClient()
+        .storage.from(this.config.getOrThrow<string>('supabase.catalogBucket'))
+        .remove([existing.imageKey]);
+      if (error) {
+        this.logger.warn(
+          `Could not remove deleted store product image ${existing.imageKey}: ${error.message}`,
+        );
+      }
     }
     this.catalogUpdates.notifyCatalogUpdated();
   }
@@ -253,6 +375,30 @@ export class StoreProductsService {
     if (sellingPrice > mrp) {
       throw new ConflictException('Selling price cannot be greater than MRP');
     }
+  }
+
+  private hasValidImageSignature(buffer: Buffer, mimeType: string): boolean {
+    if (mimeType === 'image/jpeg') {
+      return (
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff
+      );
+    }
+    if (mimeType === 'image/png') {
+      return buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+    if (mimeType === 'image/webp') {
+      return (
+        buffer.length >= 12 &&
+        buffer.toString('ascii', 0, 4) === 'RIFF' &&
+        buffer.toString('ascii', 8, 12) === 'WEBP'
+      );
+    }
+    return false;
   }
 
   private handlePrismaError(error: unknown): never {

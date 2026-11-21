@@ -13,16 +13,24 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, radius, spacing } from "../theme";
 import { Empty, FloatingCartBar, ProductCard } from "../components";
 import { productsQuery } from "../queries";
+import { normalizeCategoryName } from "../model";
 
 export function SearchScreen({ initialQuery = "" }: { initialQuery?: string }) {
   const { data: allProducts = [] } = useQuery(productsQuery);
   const [query, setQuery] = useState(initialQuery);
 
-  const filtered = allProducts.filter((product) =>
-    `${product.name} ${product.category} ${product.brand}`
-      .toLowerCase()
-      .includes(query.toLowerCase())
-  );
+  const normalizedQuery = normalizeCategoryName(query);
+  const filtered = allProducts.filter((product) => {
+    const matchesCategory =
+      normalizeCategoryName(product.category).toLowerCase() ===
+      normalizedQuery.toLowerCase();
+    return (
+      matchesCategory ||
+      `${product.name} ${product.category} ${product.brand}`
+        .toLowerCase()
+        .includes(query.toLowerCase())
+    );
+  });
 
   return (
     <View style={styles.container}>

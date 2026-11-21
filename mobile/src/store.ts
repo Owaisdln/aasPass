@@ -9,7 +9,12 @@ import { createPaymentForOrder } from "./api/payments";
 import { initConnection } from "./api/config";
 import { signOutRemote } from "./api/auth";
 import { getMe, listMySessions, revokeMySession, updateMe } from "./api/users";
-import { cancelOrder as cancelOrderApi, createOrder as createOrderApi, listOrders } from "./api/orders";
+import {
+  cancelOrder as cancelOrderApi,
+  createOrder as createOrderApi,
+  listOrders,
+  respondToOrderItemReplacement as respondToOrderItemReplacementApi,
+} from "./api/orders";
 import { clearCart as clearCartApi, getMyCart, upsertCartItem } from "./api/carts";
 import { createAddress as createAddressApi, deleteAddress as deleteAddressApi, listAddresses as listAddressesApi } from "./api/addresses";
 import { mapOrder, mapSession } from "./api/mappers";
@@ -30,7 +35,7 @@ type AppState = {
   placeOrder: (fulfilment: "delivery" | "pickup", deliveryInstructions?: string) => Promise<string | null>;
   cancelOrder: (orderId: string) => Promise<boolean>;
   repeatOrder: (orderId: string) => "added" | "unavailable";
-  respondToReplacement: (orderId: string, replacementId: string, accept: boolean) => void;
+  respondToReplacement: (orderId: string, replacementId: string, accept: boolean) => Promise<void>;
   storeFeedback: Record<string, { rating: number; tags: string[]; comment: string }>;
   submitStoreFeedback: (orderId: string, rating: number, tags: string[], comment: string) => void;
   addOrderNote: (orderId: string, note: string) => void;
@@ -236,34 +241,67 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ cart: items, cartStoreId: order.storeId });
     return "added";
   },
-  respondToReplacement: (orderId, replacementId, accept) => set((state) => ({
-    orders: state.orders.map((order) => {
-      if (order.id !== orderId) return order;
-      const replacement = order.replacements.find((item) => item.id === replacementId && item.status === "PENDING");
-      if (!replacement) return order;
-      const respondedAt = new Date().toISOString();
-      const originalPrice = getProduct(replacement.originalProductId)?.price ?? 0;
-      const items = accept
-        ? order.items.map((line) => line.productId === replacement.originalProductId ? { ...line, productId: replacement.replacementProductId } : line)
-        : order.items.filter((line) => line.productId !== replacement.originalProductId);
-      const total = accept
-        ? order.total + (replacement.replacementPriceSnapshot - originalPrice) * replacement.quantity
-        : order.total - originalPrice * replacement.quantity;
-      return {
-        ...order,
-        items,
-        total: Math.max(total, 0),
-        replacements: order.replacements.map((item) => item.id === replacementId
-          ? {
-            ...item,
-            status: accept ? ("ACCEPTED" as const) : ("REJECTED" as const),
-            respondedAt,
-            customerResponse: accept ? "Accepted the suggested replacement" : "Declined — refund this item",
-          }
-          : item),
-      };
-    }),
-  })),
+  respondToReplacement: async (orderId, replacementId, accept) => {
+    const order = get().orders.find((item) => item.id === orderId);
+    if (!order) throw new Error("Order not found.");
+    if (order.serverId && isBackendConfigured()) {
+      const response = await respondToOrderItemReplacementApi(
+        order.serverId,
+        replacementId,
+        accept,
+      );
+      const updated = mapOrder(response, order.storeId);
+      set((state) => ({
+        orders: state.orders.map((item) =>
+          item.serverId === response.id ? updated : item,
+        ),
+      }));
+      return;
+    }
+
+    set((state) => ({
+      orders: state.orders.map((current) => {
+        if (current.id !== orderId) return current;
+        const replacement = current.replacements.find(
+          (item) => item.id === replacementId && item.status === "PENDING",
+        );
+        if (!replacement) return current;
+        const respondedAt = new Date().toISOString();
+        const originalPrice = getProduct(replacement.originalProductId)?.price ?? 0;
+        const items = accept
+          ? current.items.map((line) =>
+              line.productId === replacement.originalProductId
+                ? { ...line, productId: replacement.replacementProductId }
+                : line,
+            )
+          : current.items.filter(
+              (line) => line.productId !== replacement.originalProductId,
+            );
+        const total = accept
+          ? current.total +
+            (replacement.replacementPriceSnapshot - originalPrice) *
+              replacement.quantity
+          : current.total - originalPrice * replacement.quantity;
+        return {
+          ...current,
+          items,
+          total: Math.max(total, 0),
+          replacements: current.replacements.map((item) =>
+            item.id === replacementId
+              ? {
+                  ...item,
+                  status: accept ? ("ACCEPTED" as const) : ("REJECTED" as const),
+                  respondedAt,
+                  customerResponse: accept
+                    ? "Accepted the suggested replacement"
+                    : "Declined — refund this item",
+                }
+              : item,
+          ),
+        };
+      }),
+    }));
+  },
   submitStoreFeedback: (orderId, rating, tags, comment) => set((state) => ({
     storeFeedback: { ...state.storeFeedback, [orderId]: { rating, tags, comment } },
   })),

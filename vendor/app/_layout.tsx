@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { Stack } from "expo-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { hydrateConnection } from "../src/features/vendor/api/config";
 import { refreshSupabaseToken } from "../src/features/vendor/api/auth";
+import * as api from "../src/features/vendor/api/vendor";
 import { useSession } from "../src/features/vendor/session";
 import { palette } from "../src/native/ui";
 
@@ -62,6 +63,7 @@ export default function RootLayout() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <OrderUpdatesListener />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -79,4 +81,27 @@ export default function RootLayout() {
       </Stack>
     </QueryClientProvider>
   );
+}
+
+function OrderUpdatesListener() {
+  const client = useQueryClient();
+
+  useEffect(
+    () =>
+      api.subscribeToOrderUpdates(
+        () => {
+          void client.invalidateQueries({ queryKey: ["vendor"] });
+        },
+        () => {
+          void client.invalidateQueries({ queryKey: ["vendor"] });
+          Alert.alert(
+            "New order",
+            "A customer placed an order. Review it and accept, reject, or suggest a replacement.",
+          );
+        },
+      ),
+    [client],
+  );
+
+  return null;
 }

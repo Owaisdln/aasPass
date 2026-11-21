@@ -47,6 +47,7 @@ export type BackendStoreProductResponse = {
   masterProductId: string;
   mrp: number;
   sellingPrice: number;
+  imageKey?: string | null;
   availabilityStatus: string;
   trackInventory: boolean;
   isFeatured: boolean;
@@ -62,7 +63,13 @@ export type BackendStoreProductResponse = {
     category?: { id: string; name: string; slug: string } | null;
     brand?: { id: string; name: string; slug: string } | null;
     unit?: { id: string; name: string; symbol: string } | null;
-    images?: { id: string; objectKey: string; imageType: string; isPrimary: boolean; displayOrder: number }[];
+    images?: {
+      id: string;
+      objectKey: string;
+      imageType: string;
+      isPrimary: boolean;
+      displayOrder: number;
+    }[];
   };
   inventory?: {
     stockQuantity: number;

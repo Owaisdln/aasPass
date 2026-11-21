@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "expo-router";
-import { Pressable, Text, View } from "react-native";
+import { Image, Pressable, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react-native";
 import * as api from "../../src/features/vendor/api/vendor";
@@ -111,6 +111,12 @@ export default function ProductsScreen() {
                   >
                     <Pressable>
                       <Card style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                        {product.imageKey ? (
+                          <Image
+                            source={{ uri: api.storeProductImageUrl(product.imageKey) }}
+                            style={{ width: 52, height: 52, borderRadius: 8 }}
+                          />
+                        ) : null}
                         <View style={{ flex: 1 }}>
                           <Text style={{ color: palette.ink, fontSize: 14, fontWeight: "800" }}>
                             {item?.name ?? "Unknown product"}

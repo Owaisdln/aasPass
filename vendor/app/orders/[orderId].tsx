@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Alert, Linking, Pressable, Text, View } from "react-native";
 import { MapPin, Phone } from "lucide-react-native";
 import * as api from "../../src/features/vendor/api/vendor";
@@ -26,24 +27,52 @@ import {
 
 export default function OrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
+  const [replacementFor, setReplacementFor] = useState<string | null>(null);
   const order = useQuery({
     queryKey: ["vendor", "order", orderId],
     queryFn: () => api.getOrder(orderId),
   });
+  const products = useQuery({
+    queryKey: ["vendor", "products"],
+    queryFn: api.getStoreProducts,
+  });
+  const masterProducts = useQuery({
+    queryKey: ["vendor", "master-products"],
+    queryFn: api.getMasterProducts,
+  });
+  const inventory = useQuery({
+    queryKey: ["vendor", "inventory"],
+    queryFn: api.getInventory,
+  });
   const move = useVendorMutation((status: OrderStatus) => api.setOrderStatus(orderId, status));
   const markPaid = useVendorMutation(() => api.markCodPaid(orderId), "Cash payment recorded");
+  const suggestReplacement = useVendorMutation(
+    ({
+      orderItemId,
+      replacementStoreProductId,
+    }: {
+      orderItemId: string;
+      replacementStoreProductId: string;
+    }) =>
+      api.proposeOrderItemReplacement(
+        orderId,
+        orderItemId,
+        replacementStoreProductId,
+      ),
+    "Replacement request sent to the customer",
+  );
 
   if (order.isLoading)
     return (
       <>
-        <TopBar title="Order" back />
+        <TopBar title="Order" back backFallback="/(tabs)/orders" />
         <Loading />
       </>
     );
   if (order.error)
     return (
       <>
-        <TopBar title="Order" back />
+        <TopBar title="Order" back backFallback="/(tabs)/orders" />
         <ErrorNote message={order.error.message} />
       </>
     );
@@ -51,7 +80,7 @@ export default function OrderDetailScreen() {
   if (!value)
     return (
       <>
-        <TopBar title="Order" back />
+        <TopBar title="Order" back backFallback="/(tabs)/orders" />
         <Section>
           <Text style={{ color: palette.muted, textAlign: "center" }}>Order not found.</Text>
         </Section>
@@ -73,6 +102,7 @@ export default function OrderDetailScreen() {
         title={`#${value.orderNumber}`}
         subtitle={`Placed ${timeAgo(value.placedAt)}`}
         back
+        backFallback="/(tabs)/orders"
         right={
           <Tag
             text={ORDER_STATUS_LABEL[value.status]}
@@ -120,6 +150,92 @@ export default function OrderDetailScreen() {
                 <Text style={{ marginTop: 3, color: palette.muted, fontSize: 11 }}>
                   {item.unitSnapshot} · {formatINR(item.sellingPriceSnapshot)} each
                 </Text>
+                {item.fulfillmentStatus === "CANCELLED" ? (
+                  <Text style={{ marginTop: 4, color: palette.danger, fontSize: 11 }}>
+                    Removed from this order
+                  </Text>
+                ) : null}
+                {(item.replacements ?? []).map((replacement) => (
+                  <Text
+                    key={replacement.id}
+                    style={{ marginTop: 4, color: palette.warning, fontSize: 11 }}
+                  >
+                    {replacement.status === "PENDING"
+                      ? `Waiting for customer: ${replacement.replacementProductNameSnapshot}`
+                      : `${replacement.status}: ${replacement.replacementProductNameSnapshot}`}
+                  </Text>
+                ))}
+                {api.isLiveMode() &&
+                item.fulfillmentStatus === "PENDING" &&
+                !(item.replacements ?? []).length &&
+                ["PENDING", "CONFIRMED", "PREPARING"].includes(value.status) ? (
+                  <View style={{ marginTop: 8 }}>
+                    <ActionButton
+                      title={
+                        replacementFor === item.id
+                          ? "Hide alternatives"
+                          : "Suggest a replacement"
+                      }
+                      secondary
+                      disabled={suggestReplacement.isPending}
+                      onPress={() =>
+                        setReplacementFor(
+                          replacementFor === item.id ? null : item.id,
+                        )
+                      }
+                    />
+                    {replacementFor === item.id ? (
+                      <View style={{ gap: 6, marginTop: 8 }}>
+                        {(products.data ?? [])
+                          .filter(
+                            (product) =>
+                              product.id !== item.storeProductId &&
+                              product.availabilityStatus === "AVAILABLE" &&
+                              (!product.trackInventory ||
+                                (inventory.data ?? []).some(
+                                  (stock) =>
+                                    stock.storeProductId === product.id &&
+                                    stock.stockQuantity >= item.quantity,
+                                )),
+                          )
+                          .map((product) => {
+                            const master = masterProducts.data?.find(
+                              (candidate) =>
+                                candidate.id === product.masterProductId,
+                            );
+                            return (
+                              <Pressable
+                                key={product.id}
+                                disabled={suggestReplacement.isPending}
+                                onPress={() =>
+                                  suggestReplacement.mutate({
+                                    orderItemId: item.id,
+                                    replacementStoreProductId: product.id,
+                                  })
+                                }
+                                style={{
+                                  padding: 10,
+                                  borderRadius: 8,
+                                  backgroundColor: "#F5F8F5",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: palette.ink,
+                                    fontSize: 12,
+                                    fontWeight: "700",
+                                  }}
+                                >
+                                  {master?.name ?? "Store product"} ·{" "}
+                                  {formatINR(Number(product.sellingPrice))}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
               <Text style={{ color: palette.ink, fontSize: 13, fontWeight: "800" }}>
                 {formatINR(item.subtotal)}
@@ -147,7 +263,8 @@ export default function OrderDetailScreen() {
             }
             value={value.paymentStatus === "PAID" ? "Paid" : "To collect"}
           />
-          {value.paymentMethod === "COD" &&
+          {!api.isLiveMode() &&
+          value.paymentMethod === "COD" &&
           value.paymentStatus !== "PAID" &&
           ["OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "DELIVERED"].includes(value.status) ? (
             <ActionButton

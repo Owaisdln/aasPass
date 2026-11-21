@@ -7,6 +7,7 @@ import {
   Pressable,
   Image,
   RefreshControl,
+  useWindowDimensions,
 } from "react-native";
 import {
   Apple,
@@ -38,6 +39,7 @@ import {
   categoryColors,
   getStoreHoursStatus,
   isInStock,
+  normalizeCategoryName,
   type Category,
 } from "../model";
 import { productsQuery, storesQuery } from "../queries";
@@ -45,6 +47,10 @@ import { useAppStore } from "../store";
 
 const categoryIcons: Record<Category, LucideIcon> = {
   "Fruits & Veggies": Apple,
+  "Fruits & Vegetables": Apple,
+  "Dairy, Bread & Eggs": Milk,
+  "Snacks & Drinks": Cookie,
+  Staples: Cookie,
   Dairy: Milk,
   Bakery: Croissant,
   Snacks: Cookie,
@@ -54,12 +60,54 @@ const categoryIcons: Record<Category, LucideIcon> = {
   Health: Cross,
 };
 
+const categoryImages: Record<string, number> = {
+  "Fruits & Vegetables": require("../../assets/fresh-basket.jpg"),
+  "Dairy, Bread & Eggs": require("../../assets/milk.jpg"),
+  "Snacks & Drinks": require("../../assets/snacks.jpg"),
+  Staples: require("../../assets/bread.jpg"),
+  "Personal Care": require("../../assets/personal-care.jpg"),
+  Household: require("../../assets/household.jpg"),
+  Health: require("../../assets/pharmacy-kit.jpg"),
+};
+
+const categoryOrder = [
+  "Fruits & Vegetables",
+  "Dairy, Bread & Eggs",
+  "Snacks & Drinks",
+  "Staples",
+  "Personal Care",
+  "Household",
+  "Health",
+];
+
+const getGreeting = (hour: number) => {
+  if (hour < 12) return "Good morning!";
+  if (hour < 17) return "Good afternoon!";
+  return "Good evening!";
+};
+
 export function HomeScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const [greeting, setGreeting] = useState(() => getGreeting(new Date().getHours()));
   const { data: stores = [], error: storesError, refetch: refetchStores } = useQuery(storesQuery);
   const { data: allProducts = [], error: productsError, refetch: refetchProducts } = useQuery(productsQuery);
   const [refreshing, setRefreshing] = useState(false);
-  const categories = [...new Set(allProducts.map((product) => product.category).filter(Boolean))];
+  const categories = [
+    ...new Set(
+      allProducts
+        .map((product) => normalizeCategoryName(product.category))
+        .filter(Boolean),
+    ),
+  ].sort((a, b) => {
+    const aIndex = categoryOrder.indexOf(a);
+    const bIndex = categoryOrder.indexOf(b);
+    if (aIndex === -1 && bIndex === -1) return a.localeCompare(b);
+    if (aIndex === -1) return 1;
+    if (bIndex === -1) return -1;
+    return aIndex - bIndex;
+  });
+  const categoryColumns = width >= 960 ? 4 : width >= 600 ? 3 : 2;
 
   const lastOrder = useAppStore(
     (state) => state.orders.find((order) => order.status === "PENDING") ?? state.orders[0]
@@ -72,6 +120,12 @@ export function HomeScreen() {
     await Promise.all([refetchStores(), refetchProducts()]);
     setRefreshing(false);
   };
+
+  React.useEffect(() => {
+    const updateGreeting = () => setGreeting(getGreeting(new Date().getHours()));
+    const interval = setInterval(updateGreeting, 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
   const nearestStore = stores[0];
   const featured = stores.slice(0, 4);
@@ -112,7 +166,7 @@ export function HomeScreen() {
               <Image source={logoMark} style={styles.logoMark} resizeMode="contain" />
             </View>
 
-            <Text style={styles.greetingTitle}>Good morning! 👋</Text>
+            <Text style={styles.greetingTitle}>{greeting} 👋</Text>
             <Text style={styles.greetingSubtitle}>Your neighbourhood, delivered.</Text>
 
             <Pressable
@@ -187,20 +241,36 @@ export function HomeScreen() {
               return (
                 <Pressable
                   key={category}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Shop ${category}`}
                   onPress={() =>
                     router.push({
                       pathname: "/search",
                       params: { q: category },
                     })
                   }
-                  style={({ pressed }) => [styles.categoryItem, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.categoryItem,
+                    { width: `${100 / categoryColumns}%` },
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <View style={[styles.categoryIconWrap, { backgroundColor: style.bg }]}>
-                    <Icon size={24} color={style.text} />
+                  <View style={[styles.categoryCard, { backgroundColor: style.bg }]}>
+                    <Text style={[styles.categoryText, { color: style.text }]} numberOfLines={2}>
+                      {category}
+                    </Text>
+                    {categoryImages[category] ? (
+                      <Image
+                        source={categoryImages[category]}
+                        style={styles.categoryImage}
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <View style={styles.categoryFallbackIcon}>
+                        <Icon size={28} color={style.text} />
+                      </View>
+                    )}
                   </View>
-                  <Text style={styles.categoryText} numberOfLines={2}>
-                    {category}
-                  </Text>
                 </Pressable>
               );
             })}
@@ -384,29 +454,37 @@ const styles = StyleSheet.create({
   categoryGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    rowGap: spacing.lg,
+    rowGap: spacing.sm,
   },
   categoryItem: {
-    width: "25%",
-    alignItems: "center",
     paddingHorizontal: 4,
   },
-  categoryIconWrap: {
-    width: 58,
-    height: 58,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: "rgba(227, 223, 214, 0.6)",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 6,
+  categoryCard: {
+    height: 112,
+    overflow: "hidden",
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    justifyContent: "flex-start",
+    position: "relative",
+  },
+  categoryImage: {
+    position: "absolute",
+    width: "60%",
+    height: "88%",
+    right: 0,
+    bottom: 0,
+  },
+  categoryFallbackIcon: {
+    position: "absolute",
+    right: spacing.md,
+    bottom: spacing.sm,
   },
   categoryText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: colors.foreground,
-    textAlign: "center",
-    lineHeight: 14,
+    maxWidth: "66%",
+    fontSize: 13,
+    fontWeight: "800",
+    textAlign: "left",
+    lineHeight: 16,
   },
   dividedSection: {
     borderTopWidth: 8,

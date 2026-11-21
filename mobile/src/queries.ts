@@ -4,15 +4,7 @@ import { browseStores, getStoreProducts, type BackendStoreProductResponse, type 
 import type { Category, Product, Store } from "./model";
 import { getConnection } from "./api/config";
 
-const toClockTime = (value: string | null | undefined) => {
-  if (!value) return undefined;
-  return value.match(/T(\d{2}:\d{2})/)?.[1] ?? value.slice(0, 5);
-};
-
-const todayName = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"][new Date().getDay()];
-
 const mapStore = (store: BackendStoreResponse): Store => {
-  const hours = store.hours?.find((entry) => entry.weekDay === todayName);
   return {
     id: store.id,
     name: store.name,
@@ -23,9 +15,7 @@ const mapStore = (store: BackendStoreResponse): Store => {
       ? undefined
       : Number(store.deliverySetting.freeDeliveryAbove),
     note: store.description || undefined,
-    open: store.isOpen && !hours?.isClosed,
-    openTime: toClockTime(hours?.openingTime),
-    closeTime: toClockTime(hours?.closingTime),
+    open: store.status === "ACTIVE" && store.isOpen,
     supportsPickup: store.deliverySetting?.isPickupAvailable ?? false,
     phone: store.phone,
   };
@@ -42,7 +32,8 @@ const mapProduct = (storeProduct: BackendStoreProductResponse): Product => ({
   price: Number(storeProduct.sellingPrice),
   mrp: Number(storeProduct.mrp),
   image: productImageUrl(
-    storeProduct.masterProduct.images?.find((image) => image.isPrimary)?.objectKey
+    storeProduct.imageKey
+      ?? storeProduct.masterProduct.images?.find((image) => image.isPrimary)?.objectKey
       ?? storeProduct.masterProduct.images?.[0]?.objectKey,
   ),
   stockQty: Math.max(0, (storeProduct.inventory?.stockQuantity ?? 0) - (storeProduct.inventory?.reservedQuantity ?? 0)),

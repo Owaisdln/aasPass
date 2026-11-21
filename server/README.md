@@ -81,6 +81,22 @@ npm run start:prod
 
 The server will start on `http://localhost:3000` (or the port set in `.env`).
 
+### Seed vendor sample data
+
+To persist the vendor app's three sample shops and their catalog, hours, delivery
+settings, inventory, and inventory transactions in the configured PostgreSQL
+database, run:
+
+```bash
+node seed-vendor-sample-data.mjs
+```
+
+The script uses the existing `rahul@aaspass.test`, `ayesha@aaspass.test`, and
+`priya@aaspass.test` accounts and promotes them to `STORE_OWNER` so each shop
+has a distinct owner. It does not overwrite existing stores or catalog records.
+Sample orders are not seeded because vendor order management is not supported
+by the backend yet. Use this only with a development database.
+
 ---
 
 ## Project Structure

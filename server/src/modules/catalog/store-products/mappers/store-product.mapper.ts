@@ -3,9 +3,7 @@ import { StoreProduct } from '@prisma/client';
 import { StoreProductResponseDto } from '../dto/store-product-response.dto';
 
 export class StoreProductMapper {
-  static toResponse(
-    storeProduct: StoreProduct,
-  ): StoreProductResponseDto {
+  static toResponse(storeProduct: StoreProduct): StoreProductResponseDto {
     return {
       id: storeProduct.id,
 
@@ -14,24 +12,19 @@ export class StoreProductMapper {
 
       mrp: storeProduct.mrp.toString(),
       sellingPrice: storeProduct.sellingPrice.toString(),
+      imageKey: storeProduct.imageKey,
 
-      availabilityStatus:
-        storeProduct.availabilityStatus,
+      availabilityStatus: storeProduct.availabilityStatus,
 
-      trackInventory:
-        storeProduct.trackInventory,
+      trackInventory: storeProduct.trackInventory,
 
-      isFeatured:
-        storeProduct.isFeatured,
+      isFeatured: storeProduct.isFeatured,
 
-      displayOrder:
-        storeProduct.displayOrder,
+      displayOrder: storeProduct.displayOrder,
 
-      createdAt:
-        storeProduct.createdAt,
+      createdAt: storeProduct.createdAt,
 
-      updatedAt:
-        storeProduct.updatedAt,
+      updatedAt: storeProduct.updatedAt,
     };
   }
 }

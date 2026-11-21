@@ -139,6 +139,20 @@ export type MasterProduct = {
   isFeatured: boolean;
   status: "ACTIVE" | "INACTIVE" | "DISCONTINUED";
 };
+export type CreateMasterProductInput = {
+  categoryId: string;
+  brandId?: string | null;
+  unitId: string;
+  name: string;
+  description?: string | null;
+  sku: string;
+  barcode?: string | null;
+  hsnCode?: string | null;
+  gstRate: number;
+  unitValue: number;
+  isVeg?: boolean | null;
+  isFeatured?: boolean;
+};
 export type Category = { id: string; name: string };
 export type Unit = { id: string; name: string; symbol?: string; abbreviation?: string };
 
@@ -148,6 +162,7 @@ export type StoreProduct = {
   masterProductId: string;
   mrp: string;
   sellingPrice: string;
+  imageKey?: string | null | undefined;
   availabilityStatus: AvailabilityStatus;
   trackInventory: boolean;
   isFeatured: boolean;
@@ -209,13 +224,23 @@ export type OrderItem = {
   mrpSnapshot: number;
   sellingPriceSnapshot: number;
   subtotal: number;
+  fulfillmentStatus?: "PENDING" | "CONFIRMED" | "REPLACED" | "CANCELLED" | "DELIVERED";
+  replacements?: {
+    id: string;
+    replacementStoreProductId: string;
+    status: "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED";
+    replacementProductNameSnapshot: string;
+    replacementUnitSnapshot: string;
+    replacementSellingPriceSnapshot: number;
+    merchantReason: string | null;
+  }[];
 };
 export type Order = {
   id: string;
   orderNumber: string;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
-  paymentMethod: PaymentMethod;
+  paymentMethod: PaymentMethod | null;
   fulfillmentType: FulfillmentType;
   subtotal: number;
   discountAmount: number;
@@ -235,4 +260,9 @@ export type Order = {
   items: OrderItem[];
 };
 
-export type VendorSession = { mode: "demo" | "live"; email: string; name: string };
+export type VendorSession = {
+  mode: "demo" | "live";
+  email: string;
+  name: string;
+  demoShopId?: string;
+};

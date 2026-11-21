@@ -6,7 +6,7 @@
 
 ## Purpose
 
-The `OrdersModule` manages **order placement, retrieval, and customer cancellation** for the aasPass multi-vendor marketplace platform. It converts an active shopping cart into an immutable order record, snapshotting prices and delivery addresses, deducting inventory atomically with Optimistic Concurrency Control (OCC), and maintaining audit histories.
+The `OrdersModule` manages customer order placement and cancellation, plus store-owner order fulfillment and item replacement proposals. It snapshots prices and delivery addresses, updates inventory atomically with Optimistic Concurrency Control (OCC), maintains audit histories, and emits authenticated real-time order updates.
 
 All routes are protected by `SupabaseAuthGuard`.
 
@@ -44,7 +44,7 @@ src/modules/orders/
 | **Providers** | `OrdersService`, `OrdersMapper` |
 | **Exports** | `OrdersService` |
 
-`AuthModule` is imported to provide `SupabaseAuthGuard` and `@AuthenticatedUser()`. `OrdersService` is exported for cross-module business logic consumption.
+`AuthModule` is imported to provide `SupabaseAuthGuard` and `@AuthenticatedUser()`. `RealtimeModule` supplies the authenticated `OrdersUpdatesGateway`. `OrdersService` is exported for cross-module business logic consumption.
 
 ---
 
@@ -56,7 +56,11 @@ src/modules/orders/
 export const ORDER_WITH_ITEMS_INCLUDE = {
   items: {
     orderBy: { createdAt: 'asc' },
+    include: {
+      replacements: { orderBy: { requestedAt: 'desc' } },
+    },
   },
+  payment: { select: { paymentMethod: true } },
 } as const satisfies Prisma.OrderInclude;
 ```
 
@@ -93,6 +97,7 @@ Derived type for an `Order` record joined with its `OrderItem[]` array ordered b
 | Field | Type | Validations | Notes |
 |---|---|---|---|
 | `status` | `OrderStatus` | `@IsEnum(OrderStatus)` | Enum: `PENDING`, `CONFIRMED`, `PREPARING`, `READY_FOR_PICKUP`, `OUT_FOR_DELIVERY`, `DELIVERED`, `CANCELLED`, `FAILED` |
+| `remarks` | `string` (optional) | `@IsOptional()`, `@IsString()` | Optional store status-history note |
 
 ### `OrderItemResponseDto` (`dto/order-item-response.dto.ts`)
 
@@ -152,7 +157,8 @@ Derived type for an `Order` record joined with its `OrderItem[]` array ordered b
 | `cancelledAt` | `Date \| null` | Cancellation timestamp |
 | `createdAt` | `Date` | Creation timestamp |
 | `updatedAt` | `Date` | Last update timestamp |
-| `items` | `OrderItemResponseDto[]` | Array of order line items |
+| `paymentMethod` | `PaymentMethod \| null` | Method used for the order payment, when available |
+| `items` | `OrderItemResponseDto[]` | Array of order line items, including replacement proposals |
 
 ---
 
@@ -172,7 +178,7 @@ Derived type for an `Order` record joined with its `OrderItem[]` array ordered b
 Executes order placement inside an interactive Prisma `$transaction`:
 
 1. **Cart Lookup:** Finds active cart (`CartStatus.ACTIVE`, non-deleted, non-empty) for `userId`. Throws `BadRequestException` if missing or empty.
-2. **Store Check:** Verifies associated store is active and non-deleted.
+2. **Store Check:** Verifies the associated store is active, non-deleted, and manually online (`isOpen === true`).
 3. **Address Verification:** Validates delivery address belongs to user and is non-deleted.
 4. **Delivery Settings Check:** Fetches `StoreDeliverySetting`:
    - If `fulfillmentType === DELIVERY` and `!isDeliveryAvailable`, throws `BadRequestException`.
@@ -188,7 +194,7 @@ Executes order placement inside an interactive Prisma `$transaction`:
 9. **Order Number Generation:** Generates unique `orderNumber` via `ORD-${timestamp}-${random}` with uniqueness retry.
 10. **Order Creation:** Creates `Order` with full 13-field delivery address snapshot, `OrderItem` snapshots, and initial `OrderStatusHistory` entry (`newStatus: PENDING`).
 11. **Cart Status Update:** Updates `Cart.status = CartStatus.CHECKED_OUT`.
-12. Returns formatted `OrderResponseDto`.
+12. Returns formatted `OrderResponseDto` and emits `order.created` to the owning store room.
 
 ---
 
@@ -315,6 +321,34 @@ Cancels an order and restores inventory stock.
 | `401 Unauthorized` | Missing or invalid Bearer token |
 | `404 Not Found` | Order not found or belongs to another user |
 | `409 Conflict` | Order is in non-cancellable status (e.g. `OUT_FOR_DELIVERY`, `DELIVERED`) |
+
+---
+
+### Store-owner endpoints
+
+These routes use the same `SupabaseAuthGuard`; each route is scoped to the authenticated user's store.
+
+| Method and route | Purpose |
+|---|---|
+| `GET /orders/store/me` | List the store's orders, newest first |
+| `GET /orders/store/me/:id` | Retrieve an order belonging to the store |
+| `PATCH /orders/store/me/:id/status` | Apply an allowed status transition; body includes `status` and optional `remarks` |
+| `POST /orders/store/me/:orderId/items/:orderItemId/replacements` | Propose an in-store replacement; body includes `replacementStoreProductId` and optional `merchantReason` |
+| `POST /orders/:orderId/replacements/:replacementId/respond` | Customer accepts or declines; body includes `accept` and optional `customerResponse` |
+
+Missing or foreign-store orders return `404`; invalid transitions, dispatch with a pending replacement, and stock/version conflicts return `409`.
+
+### Fulfillment and replacement behavior
+
+- Store orders are resolved through the authenticated user's `Store.ownerId`; a vendor cannot view or mutate another store's orders.
+- Vendor status transitions follow the fulfillment flow. Rejecting a pending order cancels it, restores tracked stock, and cancels pending replacement proposals.
+- The store may propose one available, sufficiently stocked product as a replacement for an eligible order item. Dispatch is blocked until each proposal receives a customer response.
+- Customer acceptance deducts replacement stock and returns original stock. Declining returns original stock and removes that line's subtotal and tax from the order total.
+- Order mutations are transactional and use inventory/order version checks. Every successful update emits `order.updated` to the store and customer rooms.
+
+### Real-time updates
+
+The Socket.IO namespace is `/orders`. Clients authenticate with their Supabase access token in the socket handshake. The gateway joins authenticated users to their customer room and, when they own a store, to that store's room. It emits `order.created` to the store and `order.updated` to both the store and customer. Events contain identifiers only; clients refetch order details through guarded REST endpoints. In-app socket alerts require the app to be running; push notifications while backgrounded or closed are not implemented.
 
 ---
 

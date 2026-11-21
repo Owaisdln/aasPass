@@ -417,7 +417,7 @@ Direct field mapping from the Prisma `Brand` entity. No Decimal conversions requ
 
 ### `BrandsService` (`src/modules/catalog/brands/services/brands.service.ts`)
 
-Injected dependencies: `PrismaService` only (mapper is called statically).
+Injected dependencies: `PrismaService`, `CatalogUpdatesGateway`, `SupabaseService`, and `ConfigService` (mapper is called statically).
 
 All read/write queries filter by `deletedAt: null` — soft-deleted brands are invisible to all public methods.
 
@@ -1283,6 +1283,7 @@ A simple re-export alias for the Prisma `StoreProduct` type. Store products have
 | `masterProductId` | `string` | UUID of the linked master product |
 | `mrp` | `string` | Serialised from Prisma `Decimal` |
 | `sellingPrice` | `string` | Serialised from Prisma `Decimal` |
+| `imageKey` | `string \| null` | Shop-specific storage object key; the master product image remains unchanged |
 | `availabilityStatus` | `AvailabilityStatus` | `AVAILABLE`, `OUT_OF_STOCK`, `HIDDEN`, or `DISCONTINUED` |
 | `trackInventory` | `boolean` | Whether inventory is tracked for this listing |
 | `isFeatured` | `boolean` | |
@@ -1309,6 +1310,8 @@ Direct field mapping. `mrp` and `sellingPrice` converted from Prisma `Decimal` t
 Injected dependencies: `PrismaService` only (mapper is called statically).
 
 All read/write queries filter by `deletedAt: null`. All operations are scoped to the authenticated user's own store via `resolveOwnStore(userId)`.
+
+`uploadImage` accepts only JPEG, PNG, or WebP files up to 5 MB, checks the file signature, and stores the object under a generated `store-products/{storeId}/{storeProductId}/...` key. It changes only the store listing's `imageKey`; replacing or removing an image cleans up its prior storage object.
 
 #### `create(userId: string, dto: CreateStoreProductDto): Promise<StoreProductResponseDto>`
 
@@ -1435,6 +1438,36 @@ Partial update with spread-guard pattern. Pricing is re-validated against the ef
 | `401 Unauthorized` | Missing or invalid Bearer token |
 | `404 Not Found` | Store product not found or belongs to a different store |
 | `409 Conflict` | `sellingPrice > mrp` (effective combined values) |
+
+---
+
+#### `POST /catalog/store-products/me/:id/image`
+
+| Property | Value |
+|---|---|
+| **Guard** | `SupabaseAuthGuard` (class-level) |
+| **Auth Required** | Yes |
+| **Path Param** | `id` — UUID of a store product owned by the authenticated user's store |
+| **Request Body** | `multipart/form-data`, field `file` |
+| **File Types** | JPEG, PNG, or WebP; maximum 5 MB |
+| **Response** | Updated `StoreProductResponseDto` |
+
+Stores the upload under a store/product-specific key in the public catalogue bucket and updates only `StoreProduct.imageKey`. Public customer product responses expose this key; customer apps prefer it over the shared master image.
+
+**Error Responses:** `400` for missing/unsupported/oversized files, `401` for invalid auth, `404` for a product not owned by this store, and `500` for storage failures.
+
+---
+
+#### `DELETE /catalog/store-products/me/:id/image`
+
+| Property | Value |
+|---|---|
+| **Guard** | `SupabaseAuthGuard` (class-level) |
+| **Auth Required** | Yes |
+| **Path Param** | `id` — UUID of a store product owned by the authenticated user's store |
+| **Response** | `204 No Content` |
+
+Unlinks and removes the shop-specific photo; customer apps fall back to the master-product image.
 
 ---
 

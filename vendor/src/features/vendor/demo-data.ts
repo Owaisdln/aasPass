@@ -44,6 +44,62 @@ export const demoStore: Store = {
   updatedAt: ago(60),
 };
 
+export type DemoVendorShop = {
+  id: string;
+  ownerName: string;
+  email: string;
+  databaseOwnerEmail: string;
+  store: Store;
+};
+
+export const demoVendorShops: DemoVendorShop[] = [
+  {
+    id: "sharma-fresh",
+    ownerName: "Rakesh Sharma",
+    email: "rakesh@sharmafresh.demo",
+    databaseOwnerEmail: "rahul@aaspass.test",
+    store: demoStore,
+  },
+  {
+    id: "green-basket",
+    ownerName: "Ananya Rao",
+    email: "ananya@greenbasket.demo",
+    databaseOwnerEmail: "ayesha@aaspass.test",
+    store: {
+      ...demoStore,
+      id: "store-demo-2",
+      name: "Green Basket Market",
+      slug: "green-basket-market",
+      description: "Fresh produce and everyday groceries in Koramangala.",
+      phone: "9000000002",
+      email: "orders@greenbasket.demo",
+      addressLine1: "24, 5th Block",
+      addressLine2: "Koramangala",
+      city: "Bengaluru",
+      pincode: "560095",
+    },
+  },
+  {
+    id: "city-daily",
+    ownerName: "Arjun Mehta",
+    email: "arjun@citydaily.demo",
+    databaseOwnerEmail: "priya@aaspass.test",
+    store: {
+      ...demoStore,
+      id: "store-demo-3",
+      name: "City Daily Needs",
+      slug: "city-daily-needs",
+      description: "Household essentials and pantry staples in Jayanagar.",
+      phone: "9000000003",
+      email: "orders@citydaily.demo",
+      addressLine1: "18, 3rd Block",
+      addressLine2: "Jayanagar",
+      city: "Bengaluru",
+      pincode: "560011",
+    },
+  },
+];
+
 export const demoHours: StoreHour[] = WEEK_DAYS.map((weekDay, i) => ({
   id: `hour-${i}`,
   weekDay,

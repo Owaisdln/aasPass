@@ -11,7 +11,7 @@ import { ChevronRight, Package, type LucideIcon } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { colors, radius, spacing } from "../theme";
 import { products } from "../data";
-import { isInStock } from "../model";
+import { isInStock, type OrderStatus } from "../model";
 import { MiniProductCard } from "./ProductCard";
 
 export function Section({
@@ -84,26 +84,62 @@ export function Choice({
   );
 }
 
-export function Timeline({ cancelled }: { cancelled: boolean }) {
-  const steps = [
-    { label: "Placed", live: true },
-    { label: cancelled ? "Cancelled" : "Confirmed", live: cancelled },
-    { label: "Preparing", live: false },
-    { label: "On the way", live: false },
-  ];
+export function Timeline({
+  status,
+  fulfilment,
+}: {
+  status: OrderStatus;
+  fulfilment: "delivery" | "pickup";
+}) {
+  const cancelled = status === "CANCELLED";
+  const failed = status === "FAILED";
+  const steps = cancelled
+    ? [{ label: "Placed" }, { label: "Cancelled" }]
+    : [
+        { label: "Placed" },
+        { label: "Confirmed" },
+        { label: "Preparing" },
+        {
+          label:
+            fulfilment === "pickup"
+              ? "Ready for pickup"
+              : "Out for delivery",
+        },
+        {
+          label:
+            failed
+              ? fulfilment === "pickup"
+                ? "Pickup failed"
+                : "Delivery failed"
+              : fulfilment === "pickup"
+                ? "Picked up"
+                : "Delivered",
+        },
+      ];
+  const activeStep = cancelled
+    ? 1
+    : failed || status === "DELIVERED"
+      ? 4
+      : status === "READY_FOR_PICKUP" || status === "OUT_FOR_DELIVERY"
+        ? 3
+        : status === "PREPARING"
+          ? 2
+          : status === "CONFIRMED"
+            ? 1
+            : 0;
 
   return (
     <View style={styles.timelineContainer}>
       {steps.map((step, index) => {
-        const isCancelledStep = cancelled && index === 1;
+        const isCurrentStep = index === activeStep;
         return (
           <View key={step.label} style={styles.timelineRow}>
             <View style={styles.timelineTracker}>
               <View
                 style={[
                   styles.timelineDot,
-                  step.live
-                    ? isCancelledStep
+                  index <= activeStep
+                    ? isCurrentStep && (cancelled || failed)
                       ? styles.timelineDotDestructive
                       : styles.timelineDotActive
                     : styles.timelineDotInactive,
@@ -115,16 +151,11 @@ export function Timeline({ cancelled }: { cancelled: boolean }) {
               <Text
                 style={[
                   styles.timelineStepLabel,
-                  !step.live && styles.timelineStepLabelInactive,
+                  index > activeStep && styles.timelineStepLabelInactive,
                 ]}
               >
                 {step.label}
               </Text>
-              {!step.live && (
-                <Text style={styles.timelineStepSub}>
-                  Updates when the store supports this status
-                </Text>
-              )}
             </View>
           </View>
         );
@@ -345,11 +376,6 @@ const styles = StyleSheet.create({
   },
   timelineStepLabelInactive: {
     color: colors.mutedForeground,
-  },
-  timelineStepSub: {
-    fontSize: 11,
-    color: colors.mutedForeground,
-    marginTop: 2,
   },
   // AccountRow
   accountRow: {

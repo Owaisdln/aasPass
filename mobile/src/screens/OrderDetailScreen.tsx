@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { Check, FileDown, Package, PackageSearch, Phone, ShieldCheck, Star, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
 import Toast from "react-native-toast-message";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -25,6 +26,7 @@ import { buildInvoiceHtml, downloadInvoicePdf } from "../utils/invoice";
 
 export function OrderDetailScreen({ orderId }: { orderId: string }) {
   const order = useAppStore((state) => state.orders.find((item) => item.id === orderId));
+  const syncOrders = useAppStore((state) => state.syncOrders);
   const cancelOrder = useAppStore((state) => state.cancelOrder);
   const firstName = useAppStore((state) => state.firstName);
   const lastName = useAppStore((state) => state.lastName);
@@ -33,6 +35,16 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
   const address = useSelectedAddress();
   const [isGeneratingInvoice, setIsGeneratingInvoice] = useState(false);
   const store = order ? getStore(order.storeId) : undefined;
+
+  useFocusEffect(
+    useCallback(() => {
+      void syncOrders();
+      const interval = setInterval(() => {
+        void syncOrders();
+      }, 5000);
+      return () => clearInterval(interval);
+    }, [syncOrders]),
+  );
 
   if (!order) {
     return (
@@ -216,7 +228,7 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
 
         {/* Order Status Timeline */}
         <Section title="Order status">
-          <Timeline cancelled={isCancelled} />
+          <Timeline status={order.status} fulfilment={order.fulfilment} />
         </Section>
 
         {/* Delivery PIN Code */}
@@ -329,10 +341,29 @@ function ReplacementBanner({
   replacement: OrderItemReplacement;
 }) {
   const respondToReplacement = useAppStore((state) => state.respondToReplacement);
+  const [responding, setResponding] = useState(false);
   const original = getProduct(replacement.originalProductId);
   const suggested = getProduct(replacement.replacementProductId);
   const line = `${replacement.quantity}× ${original?.name ?? "item"} (${original?.unit ?? ""})`;
-  const suggestedLine = `${replacement.quantity}× ${suggested?.name ?? "item"} (${suggested?.unit ?? ""})`;
+  const suggestedLine = `${replacement.quantity}× ${replacement.replacementNameSnapshot ?? suggested?.name ?? "item"} (${replacement.replacementUnitSnapshot ?? suggested?.unit ?? ""})`;
+  const respond = async (accept: boolean) => {
+    setResponding(true);
+    try {
+      await respondToReplacement(orderId, replacement.id, accept);
+      Toast.show({
+        type: "success",
+        text1: accept ? "Replacement accepted" : "Item declined",
+      });
+    } catch (error) {
+      Toast.show({
+        type: "error",
+        text1: "Could not update replacement",
+        text2: error instanceof Error ? error.message : "Please try again.",
+      });
+    } finally {
+      setResponding(false);
+    }
+  };
 
   if (replacement.status === "ACCEPTED" || replacement.status === "REJECTED") {
     return (
@@ -370,27 +401,23 @@ function ReplacementBanner({
 
       <View style={styles.replacementBtns}>
         <Pressable
-          onPress={() => {
-            respondToReplacement(orderId, replacement.id, true);
-            Toast.show({ type: "success", text1: "Replacement accepted" });
-          }}
+          disabled={responding}
+          onPress={() => void respond(true)}
           style={({ pressed }) => [styles.acceptBtn, pressed && styles.pressed]}
         >
           <Text style={styles.acceptBtnText}>Accept replacement</Text>
         </Pressable>
 
         <Pressable
-          onPress={() => {
-            respondToReplacement(orderId, replacement.id, false);
-            Toast.show({ type: "success", text1: "Item declined · refund requested" });
-          }}
+          disabled={responding}
+          onPress={() => void respond(false)}
           style={({ pressed }) => [styles.declineBtn, pressed && styles.pressed]}
         >
-          <Text style={styles.declineBtnText}>Decline &amp; refund</Text>
+          <Text style={styles.declineBtnText}>Decline item</Text>
         </Pressable>
       </View>
       <Text style={styles.replacementFooterNote}>
-        Your total updates once you respond. Refunds are processed by the store.
+        Your total updates once you respond. The store will see your decision.
       </Text>
     </View>
   );

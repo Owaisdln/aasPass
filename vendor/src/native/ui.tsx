@@ -11,7 +11,7 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from "react-native";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import { ChevronLeft } from "lucide-react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -47,18 +47,23 @@ export function TopBar({
   title,
   subtitle,
   back,
+  backFallback = "/",
   right,
 }: {
   title: string;
   subtitle?: string | undefined;
   back?: boolean;
+  backFallback?: Href;
   right?: ReactNode;
 }) {
   return (
     <View style={styles.topBar}>
       {back ? (
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace(backFallback);
+          }}
           style={styles.backButton}
           accessibilityRole="button"
           accessibilityLabel="Go back"

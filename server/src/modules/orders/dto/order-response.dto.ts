@@ -1,5 +1,6 @@
 import {
   FulfillmentType,
+  PaymentMethod,
   OrderStatus,
   PaymentStatus,
 } from '@prisma/client';
@@ -17,6 +18,7 @@ export class OrderResponseDto {
 
   status: OrderStatus;
   paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod | null;
   fulfillmentType: FulfillmentType;
 
   subtotal: number;
