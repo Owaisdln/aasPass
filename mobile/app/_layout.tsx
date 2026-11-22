@@ -16,6 +16,7 @@ import { colors } from "../src/theme";
 import { logoMark } from "../src/data";
 import { useAppStore } from "../src/store";
 import { subscribeToCatalogUpdates, subscribeToOrderUpdates } from "../src/api/realtime";
+import { OfflineBanner } from "../src/components/OfflineBanner";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -148,6 +149,7 @@ export default function RootLayout() {
           </Animated.View>
         )}
 
+        <OfflineBanner />
         <Toast />
       </QueryClientProvider>
     </SafeAreaProvider>

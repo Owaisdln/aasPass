@@ -6,6 +6,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiFetch, setApiAccessToken } from "./client";
 import { getConnection, isAuthConfigured } from "./config";
+import { useSession } from "../session";
 
 let client: SupabaseClient | null = null;
 let clientKey = "";
@@ -26,8 +27,17 @@ const getSupabase = () => {
         storage: AsyncStorage,
       },
     });
-    const { data } = client.auth.onAuthStateChange((_event, session) => {
-      if (session) setApiAccessToken(session.access_token);
+    // Supabase silently refreshes the access token (~every hour). Store the new
+    // token in the vendor session so API calls keep working, it survives an
+    // app restart, and the order socket reconnects with it. Never overwrite a
+    // backend demo token, and do nothing while signed out.
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (!session || (event !== "TOKEN_REFRESHED" && event !== "SIGNED_IN")) return;
+      const state = useSession.getState();
+      if (state.session?.mode !== "live" || state.token?.startsWith("demo.")) return;
+      if (state.token === session.access_token) return;
+      setApiAccessToken(session.access_token);
+      state.signIn(state.session, session.access_token);
     });
     authSubscription = data.subscription;
     clientKey = key;

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
+import { AuthorizationModule } from '../authorization/authorization.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 
 import { CategoriesController } from './categories/controllers/categories.controller';
@@ -29,7 +30,7 @@ import { StoreProductsService } from './store-products/services/store-products.s
 import { StoreProductMapper } from './store-products/mappers/store-product.mapper';
 
 @Module({
-  imports: [PrismaModule, AuthModule, RealtimeModule],
+  imports: [PrismaModule, AuthModule, AuthorizationModule, RealtimeModule],
   controllers: [
     CategoriesController,
     BrandsController,

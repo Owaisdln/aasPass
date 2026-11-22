@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,29 +14,49 @@ import {
 import { router, type Href } from "expo-router";
 import { ChevronLeft } from "lucide-react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { palette } from "./palette";
+import { showToast } from "./toast";
 
-export const palette = {
-  primary: "#2F855A",
-  primaryDark: "#276749",
-  ink: "#17211B",
-  muted: "#68766D",
-  border: "#E1E8E3",
-  surface: "#FFFFFF",
-  background: "#F5F8F5",
-  soft: "#E8F4EC",
-  warning: "#B45309",
-  warningSoft: "#FFF4D6",
-  danger: "#B42318",
-  dangerSoft: "#FEECEB",
-};
+export { palette };
 
-export function Screen({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) {
+export function Screen({
+  children,
+  scroll = true,
+  refreshable = true,
+}: {
+  children: ReactNode;
+  scroll?: boolean;
+  /** Pull down to reload the data shown on this screen. */
+  refreshable?: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      // Refetch every query currently on screen (orders, products, store, demo users…).
+      await queryClient.refetchQueries({ type: "active" });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   if (!scroll) return <View style={styles.screen}>{children}</View>;
   return (
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
+      refreshControl={
+        refreshable ? (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={palette.primary}
+            colors={[palette.primary]}
+          />
+        ) : undefined
+      }
     >
       {children}
     </ScrollView>
@@ -216,9 +236,10 @@ export function useVendorMutation<TArgs, TResult>(
     mutationFn: fn,
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["vendor"] });
-      if (successMessage) Alert.alert("Saved", successMessage);
+      if (successMessage) showToast(successMessage);
     },
-    onError: (error: Error) => Alert.alert("Could not complete action", error.message),
+    onError: (error: Error) =>
+      showToast(error.message, { tone: "error", title: "Could not complete action" }),
   });
 }
 

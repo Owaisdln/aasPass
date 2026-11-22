@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Text, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
+import { ToastHost, showToast } from "../src/native/toast";
+import { OfflineBanner } from "../src/native/offline-banner";
 import { Stack } from "expo-router";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { hydrateConnection } from "../src/features/vendor/api/config";
@@ -79,6 +81,8 @@ export default function RootLayout() {
         <Stack.Screen name="store/hours" />
         <Stack.Screen name="store/delivery" />
       </Stack>
+      <OfflineBanner />
+      <ToastHost />
     </QueryClientProvider>
   );
 }
@@ -94,10 +98,11 @@ function OrderUpdatesListener() {
         },
         () => {
           void client.invalidateQueries({ queryKey: ["vendor"] });
-          Alert.alert(
-            "New order",
-            "A customer placed an order. Review it and accept, reject, or suggest a replacement.",
-          );
+          showToast("Review it and accept, reject, or suggest a replacement.", {
+            tone: "info",
+            title: "New order received",
+            durationMs: 6000,
+          });
         },
       ),
     [client],

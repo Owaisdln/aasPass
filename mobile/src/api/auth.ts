@@ -5,7 +5,7 @@
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getConnection, isAuthConfigured } from "./config";
-import { apiFetch, setApiAccessToken } from "./client";
+import { apiFetch, getApiAccessToken, setApiAccessToken } from "./client";
 
 export type DemoUser = {
   id: string;
@@ -23,12 +23,16 @@ type DemoSession = {
 
 let client: SupabaseClient | null = null;
 let clientKey = "";
+let authSubscription: { unsubscribe: () => void } | null = null;
+
+const isDemoToken = (token: string | null) => Boolean(token?.startsWith("demo."));
 
 export const getSupabase = (): SupabaseClient | null => {
   if (!isAuthConfigured()) return null;
   const { supabaseUrl, supabaseAnonKey } = getConnection();
   const key = `${supabaseUrl}|${supabaseAnonKey}`;
   if (!client || clientKey !== key) {
+    authSubscription?.unsubscribe();
     client = createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         storage: AsyncStorage,
@@ -38,6 +42,17 @@ export const getSupabase = (): SupabaseClient | null => {
         storageKey: "aaspass-auth",
       },
     });
+    // Supabase silently refreshes the access token (~every hour). Forward the
+    // new token to the API client so requests and the order socket keep
+    // working. Only while signed in, and never over a backend demo token.
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      const current = getApiAccessToken();
+      if (!current || isDemoToken(current)) return;
+      if (session && (event === "TOKEN_REFRESHED" || event === "SIGNED_IN")) {
+        setApiAccessToken(session.access_token);
+      }
+    });
+    authSubscription = data.subscription;
     clientKey = key;
   }
   return client;
@@ -45,6 +60,8 @@ export const getSupabase = (): SupabaseClient | null => {
 
 /** Forget the cached client so new connection settings take effect. */
 export const resetSupabase = () => {
+  authSubscription?.unsubscribe();
+  authSubscription = null;
   client = null;
   clientKey = "";
   setApiAccessToken(null);

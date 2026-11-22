@@ -1,5 +1,4 @@
 import { formatMoney, type OrderLineSnapshot } from "../model";
-import { jsPDF } from "jspdf";
 
 export type InvoiceDetails = {
   orderNumber: string;
@@ -142,7 +141,11 @@ export const buildInvoiceHtml = (invoice: InvoiceDetails) => {
 </html>`;
 };
 
+/** Web only. On iOS/Android use buildInvoiceHtml + expo-print instead. */
 export const downloadInvoicePdf = async (invoice: InvoiceDetails) => {
+  // Load jspdf lazily: importing it at module load crashes React Native
+  // ("Unknown encoding: latin1"), which broke the order details screen on phones.
+  const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ format: "a4", unit: "pt" });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();

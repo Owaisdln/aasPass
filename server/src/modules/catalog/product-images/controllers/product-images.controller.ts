@@ -11,6 +11,9 @@ import {
 
 import { AuthenticatedUser } from '../../../auth/decorators/authenticated-user.decorator';
 import { SupabaseAuthGuard } from '../../../auth/guards/supabase-auth.guard';
+import { AppRole } from '../../../authorization/constants/roles.constants';
+import { Roles } from '../../../authorization/decorators/roles.decorator';
+import { RolesGuard } from '../../../authorization/guards/roles.guard';
 
 import { CurrentUser } from '../../../../common/identity/current-user.model';
 
@@ -20,12 +23,13 @@ import { ProductImageResponseDto } from '../dto/product-image-response.dto';
 import { ProductImagesService } from '../services/product-images.service';
 
 @Controller('catalog/product-images')
-@UseGuards(SupabaseAuthGuard)
+@UseGuards(SupabaseAuthGuard, RolesGuard)
 export class ProductImagesController {
   constructor(
     private readonly productImagesService: ProductImagesService,
   ) {}
 
+  @Roles(AppRole.ADMIN)
   @Post()
   async create(
     @AuthenticatedUser()
@@ -59,6 +63,7 @@ export class ProductImagesController {
     );
   }
 
+  @Roles(AppRole.ADMIN)
   @Patch(':id')
   async update(
     @AuthenticatedUser()
@@ -75,6 +80,7 @@ export class ProductImagesController {
     );
   }
 
+  @Roles(AppRole.ADMIN)
   @Delete(':id')
   async remove(
     @Param('id')

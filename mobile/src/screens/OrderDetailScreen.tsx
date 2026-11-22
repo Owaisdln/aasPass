@@ -9,10 +9,12 @@ import {
   Linking,
   Alert,
   Platform,
+  RefreshControl,
 } from "react-native";
-import { Check, FileDown, Package, PackageSearch, Phone, ShieldCheck, Star, X } from "lucide-react-native";
+import { Check, FileDown, Package, PackageSearch, Phone, RotateCcw, ShieldCheck, Star, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
+import { useReorder } from "../components/useReorder";
 import Toast from "react-native-toast-message";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -27,6 +29,8 @@ import { buildInvoiceHtml, downloadInvoicePdf } from "../utils/invoice";
 export function OrderDetailScreen({ orderId }: { orderId: string }) {
   const order = useAppStore((state) => state.orders.find((item) => item.id === orderId));
   const syncOrders = useAppStore((state) => state.syncOrders);
+  const { reorder, isReordering } = useReorder();
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const cancelOrder = useAppStore((state) => state.cancelOrder);
   const firstName = useAppStore((state) => state.firstName);
   const lastName = useAppStore((state) => state.lastName);
@@ -63,6 +67,7 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
 
   const canCancel = isOrderCancellable(order.status);
   const isCancelled = order.status === "CANCELLED" || order.status === "FAILED";
+  const canReorder = order.status === "DELIVERED" || isCancelled;
 
   const handleCancel = () => {
     Alert.alert(
@@ -169,7 +174,21 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
         <ScreenHeader title={`Order #${order.id}`} backTo="/orders" />
       </SafeAreaView>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={() => {
+              setPullRefreshing(true);
+              void syncOrders().finally(() => setPullRefreshing(false));
+            }}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
         {/* Status Hero */}
         <View style={[styles.statusHero, isCancelled ? styles.statusHeroCancelled : styles.statusHeroPlaced]}>
           <View style={[styles.statusIconCircle, isCancelled ? styles.statusIconCancelled : styles.statusIconPlaced]}>
@@ -201,6 +220,23 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
               {isGeneratingInvoice ? "Preparing invoice…" : "Download invoice"}
             </Text>
           </Pressable>
+          {canReorder ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reorder these items"
+              disabled={isReordering}
+              onPress={() => void reorder(order.id)}
+              style={({ pressed }) => [
+                styles.reorderBtn,
+                (pressed || isReordering) && styles.pressed,
+              ]}
+            >
+              <RotateCcw size={18} color={colors.primaryForeground} />
+              <Text style={styles.reorderBtnText}>
+                {isReordering ? "Adding to cart…" : "Reorder"}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Call Store Button */}
@@ -646,6 +682,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     color: colors.primary,
+  },
+  reorderBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    height: 48,
+    marginTop: spacing.sm,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primary,
+    gap: spacing.sm,
+  },
+  reorderBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.primaryForeground,
   },
   pinCard: {
     marginHorizontal: spacing.lg,

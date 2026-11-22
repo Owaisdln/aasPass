@@ -125,13 +125,16 @@ export class StoreHoursService {
     }
   }
 
+  /**
+   * Converts "HH:mm" into a Date for a Postgres TIME column.
+   *
+   * Must be built in UTC: Prisma serialises Dates as UTC, so using local
+   * time (e.g. IST, UTC+5:30) would store "09:00" as 03:30. Clients read the
+   * value back from the UTC portion of the returned ISO string.
+   */
   private timeToDate(time: string): Date {
     const [hours, minutes] = time.split(':').map(Number);
 
-    const date = new Date(1970, 0, 1);
-
-    date.setHours(hours, minutes, 0, 0);
-
-    return date;
+    return new Date(Date.UTC(1970, 0, 1, hours, minutes, 0, 0));
   }
 }

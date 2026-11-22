@@ -571,27 +571,50 @@ export const subscribeToOrderUpdates = (
   onNewOrder?: () => void,
 ): (() => void) => {
   let socket: ReturnType<typeof io> | null = null;
-  const connect = () => {
-    socket?.disconnect();
-    socket = null;
-    if (!isLive()) return;
+  let connectedWith = "";
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
 
+  const connect = (force = false) => {
     const { apiUrl } = getConnection();
     const token = getApiAccessToken();
-    if (!apiUrl || !token) return;
+    const key = isLive() && apiUrl && token ? `${apiUrl}|${token}` : "";
+    // The session store changes often (hydration, store edits); only rebuild
+    // the socket when the server address or token actually changed.
+    if (!force && key === connectedWith && (socket || !key)) return;
+
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    socket?.disconnect();
+    socket = null;
+    connectedWith = key;
+    if (!key) return;
 
     socket = io(`${apiUrl}/orders`, {
       auth: { token },
       transports: ["websocket"],
+      reconnection: true,
     });
     socket.on("order.created", onNewOrder ?? onUpdate);
     socket.on("order.updated", onUpdate);
+    // Refresh lists after reconnecting so nothing missed while offline is lost.
+    socket.io.on("reconnect", onUpdate);
+    socket.on("disconnect", (reason) => {
+      // The server drops sockets whose token expired, and socket.io does not
+      // auto-reconnect after a server-side disconnect. Retry shortly, by which
+      // time Supabase will usually have refreshed the token.
+      if (reason === "io server disconnect" && !stopped) {
+        retryTimer = setTimeout(() => connect(true), 5000);
+      }
+    });
   };
-  const unsubscribeSession = useSession.subscribe(connect);
-  const unsubscribeConnection = onConnectionChange(connect);
+  const unsubscribeSession = useSession.subscribe(() => connect());
+  const unsubscribeConnection = onConnectionChange(() => connect());
   connect();
 
   return () => {
+    stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
     unsubscribeSession();
     unsubscribeConnection();
     socket?.disconnect();

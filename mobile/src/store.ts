@@ -7,7 +7,7 @@ import { isBackendConfigured, setApiAccessToken } from "./api/client";
 import { addWishlistItem, getOrCreateDefaultWishlist, removeWishlistItem } from "./api/wishlist";
 import { createPaymentForOrder } from "./api/payments";
 import { initConnection } from "./api/config";
-import { signOutRemote } from "./api/auth";
+import { restoreSession, signOutRemote } from "./api/auth";
 import { getMe, listMySessions, revokeMySession, updateMe } from "./api/users";
 import {
   cancelOrder as cancelOrderApi,
@@ -23,18 +23,29 @@ import { getStockStatus, isOrderCancellable, MAX_PRODUCT_QUANTITY, type Address,
 
 export type AddToCartResult = "added" | "conflict" | "quantity-limit" | "stock-limit" | "unavailable";
 
+/** Outcome of re-adding a past order's items to the cart. */
+export type ReorderResult =
+  | { status: "conflict" }
+  | { status: "unavailable" }
+  | { status: "added"; added: number; skipped: number; reduced: number };
+
 type AppState = {
   // cart
   cart: CartLine[];
   cartStoreId: string | null;
   addToCart: (productId: string, forceSwitch?: boolean) => Promise<AddToCartResult>;
+  /**
+   * Puts the items of a past order back into the cart (current stock and
+   * per-item limits applied). Returns "conflict" when the cart holds items
+   * from another store, unless forceSwitch replaces that cart.
+   */
+  reorder: (orderId: string, forceSwitch?: boolean) => Promise<ReorderResult>;
   setQuantity: (productId: string, quantity: number) => void;
 
   // orders
   orders: DemoOrder[];
   placeOrder: (fulfilment: "delivery" | "pickup", deliveryInstructions?: string) => Promise<string | null>;
   cancelOrder: (orderId: string) => Promise<boolean>;
-  repeatOrder: (orderId: string) => "added" | "unavailable";
   respondToReplacement: (orderId: string, replacementId: string, accept: boolean) => Promise<void>;
   storeFeedback: Record<string, { rating: number; tags: string[]; comment: string }>;
   submitStoreFeedback: (orderId: string, rating: number, tags: string[], comment: string) => void;
@@ -126,6 +137,55 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     return "added";
+  },
+  reorder: async (orderId, forceSwitch = false) => {
+    const state = get();
+    const order = state.orders.find((item) => item.id === orderId);
+    if (!order) return { status: "unavailable" };
+
+    const isSwitchingStore = Boolean(
+      state.cartStoreId && state.cartStoreId !== order.storeId && state.cart.length,
+    );
+    if (isSwitchingStore && !forceSwitch) return { status: "conflict" };
+
+    // Work out what can be re-added right now.
+    const baseCart = isSwitchingStore ? [] : state.cart;
+    const nextCart = [...baseCart];
+    const changed: CartLine[] = [];
+    let skipped = 0;
+    let reduced = 0;
+    for (const item of order.items) {
+      const stock = getStockStatus(getProduct(item.productId));
+      if (!stock.available) {
+        skipped += 1;
+        continue;
+      }
+      const index = nextCart.findIndex((line) => line.productId === item.productId);
+      const current = index >= 0 ? nextCart[index]!.quantity : 0;
+      const wanted = current + item.quantity;
+      const quantity = Math.min(wanted, stock.quantity, MAX_PRODUCT_QUANTITY);
+      if (quantity < wanted) reduced += 1;
+      if (quantity <= current) continue;
+      const line = { productId: item.productId, quantity };
+      if (index >= 0) nextCart[index] = line;
+      else nextCart.push(line);
+      changed.push(line);
+    }
+    if (!changed.length) return { status: "unavailable" };
+
+    const previous = { cart: state.cart, cartStoreId: state.cartStoreId };
+    set({ cart: nextCart, cartStoreId: order.storeId });
+
+    if (isBackendConfigured() && get().isSignedIn) {
+      try {
+        if (isSwitchingStore) await clearCartApi();
+        for (const line of changed) await upsertCartItem(line.productId, line.quantity);
+      } catch (error) {
+        set(previous);
+        throw error;
+      }
+    }
+    return { status: "added", added: changed.length, skipped, reduced };
   },
   setQuantity: (productId, quantity) => {
     const available = getStockStatus(getProduct(productId)).quantity;
@@ -229,17 +289,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
     if (order.serverId) void get().syncOrders().catch(() => {});
     return true;
-  },
-  repeatOrder: (orderId) => {
-    const state = get();
-    const order = state.orders.find((item) => item.id === orderId);
-    if (!order) return "unavailable";
-    const items = order.items
-      .map((line) => ({ ...line, quantity: Math.min(line.quantity, getStockStatus(getProduct(line.productId)).quantity, MAX_PRODUCT_QUANTITY) }))
-      .filter((line) => line.quantity > 0);
-    if (!items.length) return "unavailable";
-    set({ cart: items, cartStoreId: order.storeId });
-    return "added";
   },
   respondToReplacement: async (orderId, replacementId, accept) => {
     const order = get().orders.find((item) => item.id === orderId);
@@ -368,7 +417,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastName: "",
   updateName: (firstName, lastName) => {
     set({ firstName, lastName });
-    if (isBackendConfigured()) void updateMe({ firstName, lastName }).catch(() => undefined);
+    if (isBackendConfigured()) {
+      // The API rejects empty names (min 2 chars), so only send filled-in fields.
+      const body: { firstName?: string; lastName?: string } = {};
+      if (firstName.trim()) body.firstName = firstName.trim();
+      if (lastName.trim()) body.lastName = lastName.trim();
+      if (Object.keys(body).length) void updateMe(body).catch(() => undefined);
+    }
   },
   addressId: "",
   addresses: [],
@@ -460,6 +515,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   sync: { profile: "local", sessions: "local", orders: "local", wishlist: "local" },
   bootstrap: async () => {
     await initConnection();
+    // Keep the customer signed in across app restarts: Supabase persists its
+    // session in AsyncStorage, so restore it instead of showing sign-in again.
+    if (get().isSignedIn) return;
+    const session = await restoreSession().catch(() => null);
+    if (session?.access_token && !get().isSignedIn) {
+      await get().signIn(session.access_token);
+    }
   },
   refreshAccount: async () => {
     if (!isBackendConfigured()) return;

@@ -1,7 +1,9 @@
 import { useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Alert, Linking, Pressable, Text, View } from "react-native";
+import { Linking, Pressable, Text, View } from "react-native";
+import { showAlert } from "../../src/native/dialogs";
+import { showToast } from "../../src/native/toast";
 import { MapPin, Phone } from "lucide-react-native";
 import * as api from "../../src/features/vendor/api/vendor";
 import type { OrderStatus } from "../../src/features/vendor/model";
@@ -92,7 +94,10 @@ export default function OrderDetailScreen() {
   const secondary = next.find((status) => status === "CANCELLED" || status === "FAILED");
   const callCustomer = () => {
     void Linking.openURL(`tel:${value.deliveryPhone}`).catch((error: unknown) => {
-      Alert.alert("Unable to call", error instanceof Error ? error.message : value.deliveryPhone);
+      showToast(error instanceof Error ? error.message : value.deliveryPhone, {
+        tone: "error",
+        title: "Unable to call",
+      });
     });
   };
 
@@ -332,7 +337,7 @@ export default function OrderDetailScreen() {
                 secondary
                 disabled={move.isPending}
                 onPress={() =>
-                  Alert.alert(
+                  showAlert(
                     `${ORDER_ACTION_LABEL[secondary]}?`,
                     "This changes the order status.",
                     [

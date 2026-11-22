@@ -12,6 +12,10 @@ import {
   InventoryReferenceType,
   InventoryTransactionType,
   OrderStatus,
+  PaymentGateway,
+  PaymentMethod,
+  PaymentStatus,
+  PaymentTransactionStatus,
   Prisma,
   ReplacementStatus,
   StoreStatus,
@@ -760,6 +764,12 @@ export class OrdersService {
         },
       });
 
+      // Cash on delivery: handing over the order means the store collected
+      // the cash, so settle the pending COD payment in the same transaction.
+      if (status === OrderStatus.DELIVERED) {
+        await this.settleCodPaymentOnDelivery(tx, order.id, userId, now);
+      }
+
       const result = await tx.order.findUnique({
         where: { id: order.id },
         include: ORDER_WITH_ITEMS_INCLUDE,
@@ -770,6 +780,55 @@ export class OrdersService {
 
     this.orderUpdates.notifyOrderUpdated(updated.userId, store.id, orderId);
     return updated;
+  }
+
+  /**
+   * Marks a pending COD payment as PAID when the store delivers the order.
+   * Mirrors PaymentsService.markCodAsPaid: payment -> PAID, a CASH/SUCCESS
+   * transaction is recorded, and the order's paymentStatus becomes PAID.
+   * Does nothing for online payments or when no pending COD payment exists.
+   */
+  private async settleCodPaymentOnDelivery(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    userId: string,
+    now: Date,
+  ): Promise<void> {
+    const payment = await tx.payment.findFirst({
+      where: {
+        orderId,
+        paymentMethod: PaymentMethod.COD,
+        paymentStatus: PaymentStatus.PENDING,
+      },
+    });
+    if (!payment) return;
+
+    await tx.payment.update({
+      where: { id: payment.id },
+      data: {
+        paymentStatus: PaymentStatus.PAID,
+        paidAmount: payment.payableAmount,
+        paidAt: now,
+        updatedBy: userId,
+      },
+    });
+
+    await tx.paymentTransaction.create({
+      data: {
+        paymentId: payment.id,
+        gateway: PaymentGateway.CASH,
+        transactionStatus: PaymentTransactionStatus.SUCCESS,
+        amount: payment.payableAmount,
+        currency: payment.currency,
+        processedAt: now,
+        createdBy: userId,
+      },
+    });
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: { paymentStatus: PaymentStatus.PAID, updatedBy: userId },
+    });
   }
 
   async proposeOrderItemReplacement(

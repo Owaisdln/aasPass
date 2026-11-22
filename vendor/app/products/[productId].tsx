@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Alert, Image, Pressable, Text, View } from "react-native";
+import { Image, Pressable, Text, View } from "react-native";
+import { showAlert } from "../../src/native/dialogs";
+import { showToast } from "../../src/native/toast";
 import { router, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import * as ImagePicker from "expo-image-picker";
@@ -214,9 +216,9 @@ function ProductEditor({
                 });
                 if (!result.canceled) setPhoto(result.assets[0] ?? null);
               } catch (error) {
-                Alert.alert(
-                  "Could not open photos",
+                showToast(
                   error instanceof Error ? error.message : "The photo library could not be opened.",
+                  { tone: "error", title: "Could not open photos" },
                 );
               }
             }}
@@ -242,7 +244,7 @@ function ProductEditor({
                 danger
                 disabled={removePhoto.isPending}
                 onPress={() =>
-                  Alert.alert(
+                  showAlert(
                     "Remove product photo?",
                     "Customers will see the catalogue image instead.",
                     [
@@ -324,7 +326,7 @@ function ProductEditor({
             danger
             disabled={remove.isPending}
             onPress={() =>
-              Alert.alert("Remove product?", "This removes the product from your store.", [
+              showAlert("Remove product?", "This removes the product from your store.", [
                 { text: "Cancel", style: "cancel" },
                 {
                   text: "Remove",

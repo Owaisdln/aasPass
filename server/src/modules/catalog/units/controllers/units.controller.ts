@@ -11,6 +11,9 @@ import {
 
 import { AuthenticatedUser } from '../../../auth/decorators/authenticated-user.decorator';
 import { SupabaseAuthGuard } from '../../../auth/guards/supabase-auth.guard';
+import { AppRole } from '../../../authorization/constants/roles.constants';
+import { Roles } from '../../../authorization/decorators/roles.decorator';
+import { RolesGuard } from '../../../authorization/guards/roles.guard';
 
 import { CurrentUser } from '../../../../common/identity/current-user.model';
 
@@ -20,12 +23,13 @@ import { UnitResponseDto } from '../dto/unit-response.dto';
 import { UnitsService } from '../services/units.service';
 
 @Controller('catalog/units')
-@UseGuards(SupabaseAuthGuard)
+@UseGuards(SupabaseAuthGuard, RolesGuard)
 export class UnitsController {
   constructor(
     private readonly unitsService: UnitsService,
   ) {}
 
+  @Roles(AppRole.ADMIN)
   @Post()
   async create(
     @AuthenticatedUser()
@@ -52,6 +56,7 @@ export class UnitsController {
     return this.unitsService.findById(id);
   }
 
+  @Roles(AppRole.ADMIN)
   @Patch(':id')
   async update(
     @AuthenticatedUser()
@@ -68,6 +73,7 @@ export class UnitsController {
     );
   }
 
+  @Roles(AppRole.ADMIN)
   @Delete(':id')
   async remove(
     @AuthenticatedUser()

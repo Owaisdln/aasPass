@@ -1,38 +1,20 @@
 import React from "react";
 import { StyleSheet, Text, View, Pressable } from "react-native";
 import { RotateCcw } from "lucide-react-native";
-import { useRouter } from "expo-router";
-import Toast from "react-native-toast-message";
 import { colors, radius, shadows, spacing } from "../theme";
+import { useReorder } from "./useReorder";
 import { getStore } from "../data";
 import { formatMoney } from "../model";
 import { useAppStore } from "../store";
 
 export function RepeatOrderCard({ orderId }: { orderId: string }) {
-  const router = useRouter();
   const order = useAppStore((state) => state.orders.find((item) => item.id === orderId));
-  const repeatOrder = useAppStore((state) => state.repeatOrder);
-  const syncOrders = useAppStore((state) => state.syncOrders);
+  const { reorder, isReordering } = useReorder();
 
   if (!order) return null;
   const store = getStore(order.storeId);
 
-  const handleRepeat = async () => {
-    if (order.serverId) await syncOrders();
-    const result = repeatOrder(order.id);
-    if (result === "added") {
-      Toast.show({
-        type: "success",
-        text1: "Items added to your cart",
-      });
-      router.push("/cart");
-    } else {
-      Toast.show({
-        type: "error",
-        text1: "These items are out of stock right now",
-      });
-    }
-  };
+  const handleRepeat = () => void reorder(order.id);
 
   return (
     <View style={styles.card}>
@@ -47,11 +29,12 @@ export function RepeatOrderCard({ orderId }: { orderId: string }) {
       </View>
       <Pressable
         onPress={handleRepeat}
-        style={({ pressed }) => [styles.repeatBtn, pressed && styles.pressed]}
+        disabled={isReordering}
+        style={({ pressed }) => [styles.repeatBtn, (pressed || isReordering) && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel="Repeat order"
       >
-        <Text style={styles.repeatBtnText}>Repeat</Text>
+        <Text style={styles.repeatBtnText}>{isReordering ? "Adding…" : "Repeat"}</Text>
       </Pressable>
     </View>
   );

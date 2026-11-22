@@ -367,9 +367,15 @@ export class PaymentsService {
               paymentMethod:
                 PaymentMethod.COD,
 
+              // Only the owner of the store fulfilling the order may confirm
+              // cash collection. The customer who placed the order must not
+              // be able to mark their own COD payment as paid.
               order: {
-                userId,
                 deletedAt: null,
+                store: {
+                  ownerId: userId,
+                  deletedAt: null,
+                },
               },
             },
 
@@ -379,7 +385,7 @@ export class PaymentsService {
 
         if (!payment) {
           throw new NotFoundException(
-            'COD payment not found',
+            'COD payment not found for a store you own',
           );
         }
 

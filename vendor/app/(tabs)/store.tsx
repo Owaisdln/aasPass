@@ -1,10 +1,12 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Link, router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, ChevronRight, Clock3, LogOut, Settings2, Truck } from "lucide-react-native";
 import { signOutRemote } from "../../src/features/vendor/api/auth";
+import { confirmAction } from "../../src/native/dialogs";
+import { showToast } from "../../src/native/toast";
 import * as api from "../../src/features/vendor/api/vendor";
 import type { CreateStoreInput, Store, UpdateStoreInput } from "../../src/features/vendor/model";
 import { useSession } from "../../src/features/vendor/session";
@@ -101,10 +103,10 @@ export default function StoreScreen() {
       !form.state?.trim() ||
       !form.country?.trim()
     ) {
-      Alert.alert(
-        "Required details missing",
-        "Complete the store name, phone, address, city, pincode, state and country.",
-      );
+      showToast("Complete the store name, phone, address, city, pincode, state and country.", {
+        tone: "error",
+        title: "Required details missing",
+      });
       return;
     }
     const input: UpdateStoreInput = {};
@@ -118,20 +120,21 @@ export default function StoreScreen() {
     save.mutate(input, { onSuccess: () => setEditing(false) });
   };
 
-  const logout = () => {
-    Alert.alert("Sign out?", "You'll need to sign in again to manage this store.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Sign out",
-        style: "destructive",
-        onPress: () => {
-          void signOutRemote().finally(() => {
-            signOut();
-            router.replace("/");
-          });
-        },
-      },
-    ]);
+  const logout = async () => {
+    // confirmAction also works on web, where React Native's alert is a no-op.
+    const confirmed = await confirmAction({
+      title: "Sign out?",
+      message: "You'll need to sign in again to manage this store.",
+      confirmText: "Sign out",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    try {
+      await signOutRemote();
+    } finally {
+      signOut();
+      router.replace("/");
+    }
   };
 
   return (
@@ -427,7 +430,10 @@ function CreateStoreForm() {
       "pincode",
     ];
     if (required.some((key) => !values[key]?.trim())) {
-      Alert.alert("Required details missing", "Complete all required store details.");
+      showToast("Complete all required store details.", {
+        tone: "error",
+        title: "Required details missing",
+      });
       return;
     }
     create.mutate({

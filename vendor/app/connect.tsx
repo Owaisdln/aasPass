@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
+import { showToast } from "../src/native/toast";
 import {
   getConnection,
   resetConnection,
@@ -21,12 +21,12 @@ export default function ConnectionScreen() {
     setBusy(true);
     try {
       setForm(await saveConnection(form));
-      Alert.alert("Saved", "Connection settings have been saved.");
+      showToast("Connection settings have been saved.");
     } catch (error) {
-      Alert.alert(
-        "Could not save settings",
-        error instanceof Error ? error.message : "Please try again.",
-      );
+      showToast(error instanceof Error ? error.message : "Please try again.", {
+        tone: "error",
+        title: "Could not save settings",
+      });
     } finally {
       setBusy(false);
     }
@@ -36,12 +36,12 @@ export default function ConnectionScreen() {
     setBusy(true);
     try {
       setForm(await resetConnection());
-      Alert.alert("Reset", "Connection settings returned to app defaults.");
+      showToast("Connection settings returned to app defaults.");
     } catch (error) {
-      Alert.alert(
-        "Could not reset settings",
-        error instanceof Error ? error.message : "Please try again.",
-      );
+      showToast(error instanceof Error ? error.message : "Please try again.", {
+        tone: "error",
+        title: "Could not reset settings",
+      });
     } finally {
       setBusy(false);
     }

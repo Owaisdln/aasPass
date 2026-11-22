@@ -7,6 +7,7 @@ import { PrismaPermissionsProvider } from './providers/prisma-permissions.provid
 import { AnyPermissionGuard } from './guards/any-permission.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
 import { RolesGuard } from './guards/roles.guard';
+import { StoreOwnerOrAdminGuard } from './guards/store-owner-or-admin.guard';
 
 @Module({
   imports: [PrismaModule],
@@ -14,6 +15,7 @@ import { RolesGuard } from './guards/roles.guard';
     RolesGuard,
     PermissionsGuard,
     AnyPermissionGuard,
+    StoreOwnerOrAdminGuard,
     {
       provide: PermissionsProvider,
       useClass: PrismaPermissionsProvider,
@@ -23,6 +25,7 @@ import { RolesGuard } from './guards/roles.guard';
     RolesGuard,
     PermissionsGuard,
     AnyPermissionGuard,
+    StoreOwnerOrAdminGuard,
     PermissionsProvider,
   ],
 })

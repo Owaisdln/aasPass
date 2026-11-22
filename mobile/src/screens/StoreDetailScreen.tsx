@@ -1,5 +1,5 @@
-import React from "react";
-import { StyleSheet, Text, View, ScrollView } from "react-native";
+import React, { useState } from "react";
+import { RefreshControl, StyleSheet, Text, View, ScrollView } from "react-native";
 import { Store as StoreIcon } from "lucide-react-native";
 import { useQuery } from "@tanstack/react-query";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -17,8 +17,17 @@ import { getStoreHoursStatus } from "../model";
 import { productsQuery, storeQuery } from "../queries";
 
 export function StoreDetailScreen({ storeId }: { storeId: string }) {
-  const { data: store } = useQuery(storeQuery(storeId));
-  const { data: allProducts = [] } = useQuery(productsQuery);
+  const { data: store, refetch: refetchStore } = useQuery(storeQuery(storeId));
+  const { data: allProducts = [], refetch: refetchProducts } = useQuery(productsQuery);
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([refetchStore(), refetchProducts()]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   if (!store) {
     return (
@@ -45,7 +54,18 @@ export function StoreDetailScreen({ storeId }: { storeId: string }) {
         <ScreenHeader title={store.name} />
       </SafeAreaView>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
         {/* Store Green Hero */}
         <View style={styles.heroSection}>
           <View style={styles.heroInfoRow}>

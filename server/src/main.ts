@@ -1,3 +1,4 @@
+import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 
@@ -6,6 +7,18 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+
+  // Validate every request body against its DTO so bad input gets a clear
+  // 400 ("price must be a number") instead of reaching the database and
+  // failing with a 500. Unknown fields are stripped, not rejected, so older
+  // app versions that send extra fields keep working.
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: false,
+    }),
+  );
 
   app.enableCors({
     origin: (origin, callback) => {

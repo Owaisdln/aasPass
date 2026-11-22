@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Alert, Image, Pressable, Text, View } from "react-native";
+import { Image, Pressable, Text, View } from "react-native";
+import { showToast } from "../../src/native/toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as ImagePicker from "expo-image-picker";
 import * as api from "../../src/features/vendor/api/vendor";
@@ -211,11 +212,11 @@ export default function AddProductScreen() {
                     });
                     if (!result.canceled) setPhoto(result.assets[0] ?? null);
                   } catch (error) {
-                    Alert.alert(
-                      "Could not open photos",
+                    showToast(
                       error instanceof Error
                         ? error.message
                         : "The photo library could not be opened.",
+                      { tone: "error", title: "Could not open photos" },
                     );
                   }
                 }}
