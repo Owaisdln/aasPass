@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import type { CouponPreview } from "../api/coupons";
 import { StyleSheet, Text, View, ScrollView, Pressable } from "react-native";
 import {
   Bell,
@@ -20,6 +21,7 @@ import {
   Choice,
   GatewayModal,
   LocationPicker,
+  OffersSection,
   OptionPickerForm,
   ScreenHeader,
   Section,
@@ -53,19 +55,23 @@ export function CheckoutScreen() {
   const [payment, setPayment] = useState("cod");
   const [instruction, setInstruction] = useState("");
   const [gatewayOpen, setGatewayOpen] = useState(false);
+  const [coupon, setCoupon] = useState<CouponPreview | null>(null);
 
   const address = useSelectedAddress();
 
   if (!cart.length || !storeId) return <CartScreen />;
 
-  const total = summariseCart(cart, storeId, fulfilment).total;
+  const cartTotal = summariseCart(cart, storeId, fulfilment).total;
+  const total = Math.max(0, cartTotal - (coupon?.discountAmount ?? 0));
+  // Re-check the coupon whenever items or quantities change.
+  const cartKey = cart.map((line) => `${line.productId}:${line.quantity}`).join("|");
   const blocked = findStockIssues(cart).length > 0;
   const isOnline = payment !== "cod";
 
   const handlePlaceCodOrder = async () => {
     if (blocked) return;
     try {
-      const id = await placeOrder(fulfilment, instruction || undefined);
+      const id = await placeOrder(fulfilment, instruction || undefined, coupon?.code);
       if (id) {
         router.replace({
           pathname: "/order/[orderId]",
@@ -202,9 +208,20 @@ export function CheckoutScreen() {
           </View>
         </Section>
 
+        {/* Offers & coupons */}
+        <Section title="Offers & coupons">
+          <OffersSection
+            storeId={storeId}
+            fulfilment={fulfilment}
+            cartKey={cartKey}
+            applied={coupon}
+            onChange={setCoupon}
+          />
+        </Section>
+
         {/* Payment Summary */}
         <Section title="Payment summary">
-          <CartTotals fulfilment={fulfilment} />
+          <CartTotals fulfilment={fulfilment} coupon={coupon} />
         </Section>
       </ScrollView>
 

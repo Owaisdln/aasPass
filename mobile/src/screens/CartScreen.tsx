@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, View, ScrollView, Image, Pressable } from "react-native";
+import { StyleSheet, Text, View, ScrollView, Pressable } from "react-native";
 import { AlertTriangle, ShoppingBag, Truck } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -8,6 +8,7 @@ import {
   CartSavings,
   CartTotals,
   Empty,
+  ProductImage,
   QuantityControl,
   ScreenHeader,
   StockLabel,
@@ -115,12 +116,10 @@ export function CartScreen() {
           {cart.map((line) => {
             const product = getProduct(line.productId);
             if (!product) return null;
-            const imageSource =
-              typeof product.image === "string" ? { uri: product.image } : product.image;
 
             return (
               <View key={line.productId} style={styles.cartItem}>
-                <Image source={imageSource} style={styles.itemImage} resizeMode="contain" />
+                <ProductImage product={product} style={styles.itemImage} />
                 <View style={styles.itemDetails}>
                   <Text style={styles.itemName} numberOfLines={1}>
                     {product.name}

@@ -14,4 +14,7 @@ export class UserSessionResponseDto {
   createdAt: Date;
 
   revokedAt: Date | null;
+
+  /** True for the session making this request ("this device"). */
+  current: boolean;
 }

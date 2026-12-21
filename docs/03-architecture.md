@@ -10,7 +10,7 @@ This document details the end-to-end architecture of the **aasPass Hyperlocal Co
 
 1. **Core Backend API Server** (`server/`) — NestJS, Prisma ORM, PostgreSQL, Supabase Auth, Socket.IO
 2. **Customer Mobile Application** (`mobile/`) — React Native, Expo Router, Zustand, TanStack Query
-3. **Vendor Portal Application** (`vendor/`) — Universal Expo + TanStack Start Web, Zustand, OCC Inventory
+3. **Vendor Portal Application** (`vendor/`) — Universal Expo (Android, iOS, web), Expo Router, Zustand, TanStack Query, OCC Inventory
 4. **MCP AI Assistant Server** (`mcp-server/`) — Model Context Protocol, 53 Agent Tools, Context Engine
 
 ---
@@ -21,7 +21,7 @@ This document details the end-to-end architecture of the **aasPass Hyperlocal Co
 graph TB
   subgraph Clients["Clients & Extended Tier"]
     MOB["Customer Mobile App<br/><b>React Native & Expo Router</b><br/>• Store & Product Browsing<br/>• Multi-Store Cart & Checkout<br/>• Realtime Catalog Sync<br/>• Order Tracking & Invoices"]
-    VEN["Vendor Portal App<br/><b>Expo (Native) + TanStack Start (Web)</b><br/>• Store Profile, Hours & Delivery<br/>• Master Catalog Onboarding<br/>• OCC Inventory Ledger<br/>• Order Packing & COD Workflow"]
+    VEN["Vendor Portal App<br/><b>React Native & Expo Router (Native + Web)</b><br/>• Store Profile, Hours & Delivery<br/>• Master Catalog Onboarding<br/>• OCC Inventory Ledger<br/>• Order Packing & COD Workflow"]
     MCP["MCP AI Assistant Server<br/><b>TypeScript & Model Context Protocol</b><br/>• Multi-Provider LLM Fallback<br/>• Context Engine & Memory Store<br/>• 53 Domain & System Tools<br/>• Workspace Analysis"]
   end
 
@@ -80,7 +80,7 @@ graph TB
 |---|---|---|---|
 | **Core API Server** | `server/` | NestJS 11, TypeScript, Prisma 7, PostgreSQL, Socket.IO | Master database access, transaction isolation, business domain services, role-based access control, real-time broadcasts. |
 | **Customer Mobile App** | `mobile/` | React Native 0.86, Expo ~57, Expo Router, Zustand 5, TanStack Query 5 | Hyperlocal store locator, product search, cart state management, checkout, order tracking, address book, PDF invoice generation. |
-| **Vendor Portal App** | `vendor/` | React Native / Expo (Native) + TanStack Start (Web), Tailwind v4, Radix UI | Store operational hours, delivery rules, catalog pricing, OCC-guarded inventory transactions, order queue progression, COD handling. |
+| **Vendor Portal App** | `vendor/` | React Native 0.86, Expo ~57, Expo Router (native + Metro web), Zustand 5, TanStack Query 5, Socket.IO client | Store operational hours, delivery rules, catalog pricing, OCC-guarded inventory transactions, order queue progression, COD handling. |
 | **MCP AI Server** | `mcp-server/` | Node.js, TypeScript, Model Context Protocol, WebSocket Gateway | AI agent runtime, context engine (snapshots & indexing), multi-provider LLM orchestration, 53 domain automation tools. |
 
 ---
@@ -214,7 +214,7 @@ sequenceDiagram
 | **Supabase Project** | Cloud or local Supabase instance | User identity, phone/email OTP, and JWT issuance |
 | **Redis (Planned)** | Port `6379`, default namespace | Asynchronous BullMQ background worker queues and temporary guest cart caching |
 | **Socket.IO** | Attached to HTTP server (:3000) | Push broadcasts for real-time customer storefront updates |
-| **Vite & Metro** | Ports 3001, 8081 | Bundlers for Web and Expo mobile development |
+| **Metro (Expo)** | Customer app `8081`, vendor app `8090` (dev) | Expo bundler for native and web builds of both client apps; the backend API runs on `3000` |
 
 ---
 

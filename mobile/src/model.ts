@@ -58,6 +58,8 @@ export type Store = {
   closeTime?: string;
   supportsPickup: boolean;
   phone: string;
+  /** Full store address, one line (used on invoices). */
+  address?: string;
 };
 
 export type StoreHoursStatus = { open: boolean; label: string };
@@ -211,9 +213,16 @@ export type DemoOrder = {
   lines?: OrderLineSnapshot[] | undefined;
   subtotal?: number | undefined;
   discountAmount?: number | undefined;
+  /** Coupon code applied to this order. */
+  couponCode?: string | undefined;
   taxAmount?: number | undefined;
   deliveryFee?: number | undefined;
+  deliveredAt?: string | undefined;
+  /** Delivery address snapshot saved with the order (live orders only). */
+  deliveryAddress?: OrderAddressSnapshot | undefined;
 };
+
+export type OrderAddressSnapshot = { receiverName: string; phone: string; text: string };
 
 export type PaymentMethod = {
   id: string;

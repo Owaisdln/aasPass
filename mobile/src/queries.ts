@@ -18,6 +18,9 @@ const mapStore = (store: BackendStoreResponse): Store => {
     open: store.status === "ACTIVE" && store.isOpen,
     supportsPickup: store.deliverySetting?.isPickupAvailable ?? false,
     phone: store.phone,
+    address: [store.addressLine1, store.addressLine2, store.city, `${store.state} ${store.pincode}`]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join(", "),
   };
 };
 

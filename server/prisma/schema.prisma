@@ -206,9 +206,10 @@ model User {
   ownedStore     Store?  @relation("StoreOwner")
   verifiedStores Store[] @relation("StoreVerifier")
 
-  carts     Cart[]
-  wishlists Wishlist[]
-  orders    Order[]
+  carts             Cart[]
+  wishlists         Wishlist[]
+  orders            Order[]
+  couponRedemptions CouponRedemption[]
 
   // ======================================================
   // Indexes
@@ -484,6 +485,7 @@ model Store {
   carts           Cart[]
   orders          Order[]
   storeProducts   StoreProduct[]
+  coupons         Coupon[]
 
   @@index([status])
   @@index([verificationStatus])
@@ -1416,6 +1418,9 @@ model Order {
   // Customer Instructions
   deliveryInstructions String? @map("delivery_instructions") @db.Text
 
+  // Coupon applied at checkout (snapshot of the code; amount is in discountAmount)
+  couponCode String? @map("coupon_code") @db.VarChar(40)
+
   // Timeline
   placedAt DateTime @default(now()) @map("placed_at") @db.Timestamptz(6)
 
@@ -1461,6 +1466,8 @@ model Order {
   payment Payment?
 
   financialDocuments FinancialDocument[]
+
+  couponRedemption CouponRedemption?
 
   // ======================================================
   // Indexes
@@ -1979,4 +1986,92 @@ model FinancialDocument {
   @@index([documentType])
   @@index([generatedAt])
   @@map("financial_documents")
+}
+
+// ======================================================
+// COUPONS & OFFERS
+// ======================================================
+
+enum CouponDiscountType {
+  PERCENTAGE
+  FREE_DELIVERY
+
+  @@map("coupon_discount_type")
+}
+
+enum CouponRedemptionStatus {
+  APPLIED
+  RELEASED
+
+  @@map("coupon_redemption_status")
+}
+
+/// A coupon a customer can apply at checkout. storeId = null means it is
+/// platform-wide (valid at every store); otherwise it belongs to one store.
+model Coupon {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Uppercase code customers type, e.g. "SHARMA20". Unique across aasPass.
+  code        String  @unique @db.VarChar(40)
+  title       String  @db.VarChar(120)
+  description String? @db.VarChar(500)
+
+  discountType      CouponDiscountType @map("discount_type")
+  /// PERCENTAGE only: 1-100
+  percentOff        Decimal?           @map("percent_off") @db.Decimal(5, 2)
+  /// PERCENTAGE only: cap on the discount ("up to ₹100"); null = no cap
+  maxDiscountAmount Decimal?           @map("max_discount_amount") @db.Decimal(10, 2)
+  /// Minimum item total (before tax/delivery) needed to use the coupon
+  minOrderAmount    Decimal            @default(0.00) @map("min_order_amount") @db.Decimal(10, 2)
+
+  storeId String? @map("store_id") @db.Uuid
+  store   Store?  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  startsAt DateTime  @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt   DateTime? @map("ends_at") @db.Timestamptz(6)
+
+  /// Total uses allowed across all customers; null = unlimited
+  usageLimit   Int? @map("usage_limit")
+  /// Uses allowed per customer
+  perUserLimit Int  @default(1) @map("per_user_limit")
+  /// Active redemptions (released when an order is cancelled)
+  usedCount    Int  @default(0) @map("used_count")
+
+  isActive Boolean @default(true) @map("is_active")
+
+  createdBy String? @map("created_by") @db.Uuid
+  updatedBy String? @map("updated_by") @db.Uuid
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  redemptions CouponRedemption[]
+
+  @@index([storeId])
+  @@index([isActive])
+  @@map("coupons")
+}
+
+/// One use of a coupon on one order. Released (and the coupon's usedCount
+/// decremented) if the order is cancelled, rejected or fails.
+model CouponRedemption {
+  id String @id @default(uuid()) @db.Uuid
+
+  couponId String @map("coupon_id") @db.Uuid
+  userId   String @map("user_id") @db.Uuid
+  orderId  String @unique @map("order_id") @db.Uuid
+
+  discountAmount Decimal                @map("discount_amount") @db.Decimal(10, 2)
+  status         CouponRedemptionStatus @default(APPLIED)
+
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  releasedAt DateTime? @map("released_at") @db.Timestamptz(6)
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([couponId, userId, status])
+  @@map("coupon_redemptions")
 }

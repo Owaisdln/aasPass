@@ -1,24 +1,40 @@
 import { formatMoney, type OrderLineSnapshot } from "../model";
 
+/** "invoice" once delivered; "summary" for orders still in progress. */
+export type InvoiceKind = "invoice" | "summary";
+
 export type InvoiceDetails = {
+  kind: InvoiceKind;
   orderNumber: string;
   placedAt: string;
+  deliveredAt?: string | undefined;
   status: string;
   storeName: string;
-  storePhone?: string;
+  storePhone?: string | undefined;
+  storeAddress?: string | undefined;
   customerName: string;
-  customerEmail?: string;
-  customerPhone?: string;
+  customerEmail?: string | undefined;
+  customerPhone?: string | undefined;
+  /** Delivery address saved with the order (delivery orders only). */
+  deliveryAddress?: string | undefined;
   fulfilment: "delivery" | "pickup";
   paymentMethod: string;
   paymentStatus: string;
   lines: OrderLineSnapshot[];
   total: number;
-  subtotal?: number;
-  discountAmount?: number;
-  taxAmount?: number;
-  deliveryFee?: number;
+  subtotal?: number | undefined;
+  discountAmount?: number | undefined;
+  taxAmount?: number | undefined;
+  deliveryFee?: number | undefined;
 };
+
+const documentTitle = (invoice: InvoiceDetails) =>
+  invoice.kind === "invoice" ? "INVOICE" : "ORDER SUMMARY";
+
+const footerText = (invoice: InvoiceDetails) =>
+  invoice.kind === "invoice"
+    ? "Generated from your aasPass order details."
+    : "Order summary — not a tax invoice. Your invoice is available once the order is delivered.";
 
 const formatPdfMoney = (amount: number) =>
   `INR ${amount.toLocaleString("en-IN", {
@@ -50,9 +66,9 @@ export const buildInvoiceHtml = (invoice: InvoiceDetails) => {
         </tr>`,
     )
     .join("");
-  const customerDetails = [invoice.customerEmail, invoice.customerPhone]
+  const customerDetails = [invoice.deliveryAddress, invoice.customerPhone, invoice.customerEmail]
     .filter((detail): detail is string => Boolean(detail))
-    .map((detail) => `<div>${escapeHtml(detail)}</div>`)
+    .map((detail) => `<p>${escapeHtml(detail)}</p>`)
     .join("");
   const breakdown = [
     invoice.subtotal === undefined
@@ -74,7 +90,7 @@ export const buildInvoiceHtml = (invoice: InvoiceDetails) => {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Invoice ${escapeHtml(invoice.orderNumber)}</title>
+    <title>${invoice.kind === "invoice" ? "Invoice" : "Order summary"} ${escapeHtml(invoice.orderNumber)}</title>
     <style>
       * { box-sizing: border-box; }
       body { margin: 0; padding: 36px; color: #1c2b20; font: 14px Arial, sans-serif; }
@@ -102,12 +118,13 @@ export const buildInvoiceHtml = (invoice: InvoiceDetails) => {
       <header>
         <div>
           <h1>aasPass</h1>
-          <p>Order invoice</p>
+          <p>${invoice.fulfilment === "delivery" ? "Delivery order" : "Store pickup"}</p>
         </div>
         <div class="invoice-meta">
-          <h1>INVOICE</h1>
+          <h1>${documentTitle(invoice)}</h1>
           <p><strong>Order:</strong> ${escapeHtml(invoice.orderNumber)}</p>
-          <p><strong>Date:</strong> ${escapeHtml(invoice.placedAt)}</p>
+          <p><strong>Placed:</strong> ${escapeHtml(invoice.placedAt)}</p>
+          ${invoice.deliveredAt ? `<p><strong>Delivered:</strong> ${escapeHtml(invoice.deliveredAt)}</p>` : ""}
           <p><strong>Status:</strong> ${escapeHtml(invoice.status)}</p>
         </div>
       </header>
@@ -115,13 +132,13 @@ export const buildInvoiceHtml = (invoice: InvoiceDetails) => {
         <div>
           <h2>Sold by</h2>
           <p><strong>${escapeHtml(invoice.storeName)}</strong></p>
+          ${invoice.storeAddress ? `<p>${escapeHtml(invoice.storeAddress)}</p>` : ""}
           ${invoice.storePhone ? `<p>${escapeHtml(invoice.storePhone)}</p>` : ""}
         </div>
         <div>
-          <h2>Customer</h2>
+          <h2>${invoice.fulfilment === "delivery" ? "Deliver to" : "Customer"}</h2>
           <p><strong>${escapeHtml(invoice.customerName)}</strong></p>
           ${customerDetails}
-          <p>${invoice.fulfilment === "delivery" ? "Delivery order" : "Store pickup"}</p>
         </div>
       </section>
       <table>
@@ -135,7 +152,7 @@ export const buildInvoiceHtml = (invoice: InvoiceDetails) => {
         ${breakdown}
         <div class="total-row grand-total"><span>Total</span><span>${formatMoney(invoice.total)}</span></div>
       </section>
-      <footer>Generated from your aasPass order details. This invoice was created on your device.</footer>
+      <footer>${escapeHtml(footerText(invoice))}</footer>
     </main>
   </body>
 </html>`;
@@ -174,20 +191,24 @@ export const downloadInvoicePdf = async (invoice: InvoiceDetails) => {
   pdf.setFontSize(9);
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(88, 102, 92);
-  pdf.text("Order invoice", margin, y + 20);
+  pdf.text(invoice.fulfilment === "delivery" ? "Delivery order" : "Store pickup", margin, y + 20);
 
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(20);
   pdf.setTextColor(40, 113, 66);
-  pdf.text("INVOICE", right, y + 4, { align: "right" });
+  pdf.text(documentTitle(invoice), right, y + 4, { align: "right" });
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(9);
   pdf.setTextColor(65, 76, 68);
-  pdf.text(`Order: ${invoice.orderNumber}`, right, y + 21, { align: "right" });
-  pdf.text(`Date: ${invoice.placedAt}`, right, y + 35, { align: "right" });
-  pdf.text(`Status: ${invoice.status}`, right, y + 49, { align: "right" });
+  const metaLines = [
+    `Order: ${invoice.orderNumber}`,
+    `Placed: ${invoice.placedAt}`,
+    ...(invoice.deliveredAt ? [`Delivered: ${invoice.deliveredAt}`] : []),
+    `Status: ${invoice.status}`,
+  ];
+  metaLines.forEach((text, index) => pdf.text(text, right, y + 21 + index * 14, { align: "right" }));
 
-  y += 72;
+  y += 58 + metaLines.length * 14;
   pdf.setDrawColor(58, 143, 82);
   pdf.setLineWidth(1.5);
   pdf.line(margin, y, right, y);
@@ -198,7 +219,7 @@ export const downloadInvoicePdf = async (invoice: InvoiceDetails) => {
   pdf.setFontSize(9);
   pdf.setTextColor(40, 113, 66);
   pdf.text("SOLD BY", margin, y);
-  pdf.text("CUSTOMER", margin + columnWidth + 32, y);
+  pdf.text(invoice.fulfilment === "delivery" ? "DELIVER TO" : "CUSTOMER", margin + columnWidth + 32, y);
   y += 16;
 
   pdf.setFont("helvetica", "bold");
@@ -214,14 +235,13 @@ export const downloadInvoicePdf = async (invoice: InvoiceDetails) => {
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(9);
   pdf.setTextColor(88, 102, 92);
-  const sellerDetails = [
-    invoice.storePhone,
-    invoice.fulfilment === "delivery" ? "Delivery order" : "Store pickup",
-  ].filter((value): value is string => Boolean(value));
+  const sellerDetails = [invoice.storeAddress, invoice.storePhone].filter(
+    (value): value is string => Boolean(value),
+  );
   const customerDetails = [
-    invoice.customerEmail,
+    invoice.deliveryAddress,
     invoice.customerPhone,
-    invoice.fulfilment === "delivery" ? "Delivery order" : "Store pickup",
+    invoice.customerEmail,
   ].filter((value): value is string => Boolean(value));
   const sellerLines = sellerDetails.flatMap((line) => pdf.splitTextToSize(line, columnWidth));
   const buyerLines = customerDetails.flatMap((line) => pdf.splitTextToSize(line, columnWidth));
@@ -306,7 +326,7 @@ export const downloadInvoicePdf = async (invoice: InvoiceDetails) => {
     pdf.setFontSize(8);
     pdf.setTextColor(104, 118, 108);
     pdf.text(
-      `Generated from your aasPass order details · Page ${page} of ${pageCount}`,
+      `${footerText(invoice)} · Page ${page} of ${pageCount}`,
       pageWidth / 2,
       pageHeight - 22,
       { align: "center" },
@@ -317,7 +337,7 @@ export const downloadInvoicePdf = async (invoice: InvoiceDetails) => {
   const downloadUrl = URL.createObjectURL(pdf.output("blob"));
   const downloadLink = document.createElement("a");
   downloadLink.href = downloadUrl;
-  downloadLink.download = `aasPass-invoice-${safeOrderNumber}.pdf`;
+  downloadLink.download = `aasPass-${invoice.kind === "invoice" ? "invoice" : "order-summary"}-${safeOrderNumber}.pdf`;
   document.body.appendChild(downloadLink);
   downloadLink.click();
   downloadLink.remove();

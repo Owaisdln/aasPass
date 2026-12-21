@@ -40,9 +40,9 @@
 
 | Document | Version | Status | Description |
 |---|---|---|---|
-| [Vendor Index](./vendor/README.md) | — | Active | Vendor portal overview, dual-target architecture, scripts |
+| [Vendor Index](./vendor/README.md) | — | Active | Vendor portal overview, Expo architecture, tech stack, scripts |
 | [Bootstrap & Layout](./vendor/01-bootstrap-layout.md) | — | Active | Root layout, providers, theme palette, native UI primitives |
-| [Navigation & Routing](./vendor/02-navigation-routing.md) | — | Active | Dual-engine routing: Expo Router and TanStack Start route trees |
+| [Navigation & Routing](./vendor/02-navigation-routing.md) | — | Active | Expo Router route tree, tabs, auth redirects |
 | [Session & State Management](./vendor/03-session-state.md) | — | Active | Zustand `useSession`, persistence, live vs demo modes |
 | [Domain Models & Business Rules](./vendor/04-domain-models-rules.md) | — | Active | Core TypeScript types, pricing rules, stock deltas, order states |
 | [API Layer & Integration](./vendor/05-api-layer.md) | — | Active | HTTP client, Supabase auth, REST endpoints, real-time sync |

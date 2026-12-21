@@ -3,7 +3,15 @@ import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Link, router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
-import { BadgeCheck, ChevronRight, Clock3, LogOut, Settings2, Truck } from "lucide-react-native";
+import {
+  BadgeCheck,
+  BadgePercent,
+  ChevronRight,
+  Clock3,
+  LogOut,
+  Settings2,
+  Truck,
+} from "lucide-react-native";
 import { signOutRemote } from "../../src/features/vendor/api/auth";
 import { confirmAction } from "../../src/native/dialogs";
 import { showToast } from "../../src/native/toast";
@@ -342,6 +350,12 @@ export default function StoreScreen() {
               }
             />
             <NavRow
+              href="/store/offers"
+              icon={<BadgePercent size={18} color={palette.primary} />}
+              title="Offers & coupons"
+              hint="Create discounts for your customers"
+            />
+            <NavRow
               href="/connect"
               icon={<Settings2 size={18} color={palette.primary} />}
               title="Connection"
@@ -363,7 +377,7 @@ function NavRow({
   title,
   hint,
 }: {
-  href: "/store/hours" | "/store/delivery" | "/connect";
+  href: "/store/hours" | "/store/delivery" | "/store/offers" | "/connect";
   icon: ReactNode;
   title: string;
   hint: string;

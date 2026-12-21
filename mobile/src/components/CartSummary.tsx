@@ -14,8 +14,16 @@ const useCartSummary = (fulfilment: Fulfilment) => {
   return summariseCart(cart, storeId, fulfilment);
 };
 
-export function CartTotals({ fulfilment = "delivery" }: { fulfilment?: Fulfilment }) {
+export function CartTotals({
+  fulfilment = "delivery",
+  coupon,
+}: {
+  fulfilment?: Fulfilment;
+  /** Applied coupon (amount comes from the backend preview). */
+  coupon?: { code: string; discountAmount: number } | null;
+}) {
   const summary = useCartSummary(fulfilment);
+  const discount = coupon ? Math.min(coupon.discountAmount, summary.total) : 0;
 
   return (
     <View style={styles.totalsContainer}>
@@ -38,11 +46,18 @@ export function CartTotals({ fulfilment = "delivery" }: { fulfilment?: Fulfilmen
         </Text>
       </View>
 
+      {discount > 0 && coupon ? (
+        <View style={styles.row}>
+          <Text style={styles.rowLabel}>Coupon ({coupon.code})</Text>
+          <Text style={styles.savingsValue}>−{formatMoney(discount)}</Text>
+        </View>
+      ) : null}
+
       <View style={styles.divider} />
 
       <View style={[styles.row, styles.toPayRow]}>
         <Text style={styles.toPayLabel}>To pay</Text>
-        <Text style={styles.toPayValue}>{formatMoney(summary.total)}</Text>
+        <Text style={styles.toPayValue}>{formatMoney(summary.total - discount)}</Text>
       </View>
 
       <Text style={styles.disclaimerText}>

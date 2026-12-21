@@ -84,43 +84,44 @@ When a vendor logs in to Live Mode:
 
 ---
 
-## 5. Server State & TanStack Query Caching (`vendor/src/features/vendor/queries.ts`)
+## 5. Server State & TanStack Query Caching
 
-All remote and mock data access is wrapped in TanStack Query options:
+There is no central query-options module: each Expo Router screen in `vendor/app/` calls `useQuery` directly against the adapters in `api/vendor.ts`. The shared `QueryClient` is created in `vendor/app/_layout.tsx` with defaults of `staleTime: 30_000` and `retry: 1`.
 
 ### Query Keys
 
 | Query Key | Function | Stale Time |
 |---|---|---|
-| `["vendor", "store"]` | `api.getMyStore` | Default (0) |
-| `["vendor", "hours"]` | `api.getHours` | Default (0) |
-| `["vendor", "delivery"]` | `api.getDelivery` | Default (0) |
+| `["vendor", "store"]` | `api.getMyStore` | Default (30 s) |
+| `["vendor", "hours"]` | `api.getHours` | Default (30 s) |
+| `["vendor", "delivery"]` | `api.getDelivery` | Default (30 s) |
 | `["vendor", "master-products"]` | `api.getMasterProducts` | 5 minutes |
 | `["vendor", "categories"]` | `api.getCategories` | 5 minutes |
 | `["vendor", "units"]` | `api.getUnits` | 5 minutes |
-| `["vendor", "products"]` | `api.getStoreProducts` | Default (0) |
-| `["vendor", "inventory"]` | `api.getInventory` | Default (0) |
-| `["vendor", "transactions", id]` | `api.getTransactions(id)` | Default (0) |
-| `["vendor", "orders"]` | `api.getOrders` | Default (0) |
-| `["vendor", "order", id]` | `api.getOrder(id)` | Default (0) |
+| `["vendor", "products"]` | `api.getStoreProducts` | Default (30 s) |
+| `["vendor", "inventory"]` | `api.getInventory` | Default (30 s) |
+| `["vendor", "transactions", id]` | `api.getTransactions(id)` | Default (30 s) |
+| `["vendor", "orders"]` | `api.getOrders` | Default (30 s) |
+| `["vendor", "order", id]` | `api.getOrder(id)` | Default (30 s) |
 
 ### Mutation Wrapper (`useVendorMutation`)
 
-A standardized mutation hook wraps mutations with automatic cache invalidation and toast notifications:
+A standardized mutation hook in `vendor/src/native/ui.tsx` wraps mutations with automatic cache invalidation and toast notifications (via `vendor/src/native/toast.tsx`):
 
 ```typescript
 export function useVendorMutation<TArgs, TResult>(
   fn: (args: TArgs) => Promise<TResult>,
-  success?: string,
+  successMessage?: string,
 ) {
-  const client = useQueryClient();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["vendor"] });
-      if (success) toast.success(success);
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["vendor"] });
+      if (successMessage) showToast(successMessage);
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (error: Error) =>
+      showToast(error.message, { tone: "error", title: "Could not complete action" }),
   });
 }
 ```

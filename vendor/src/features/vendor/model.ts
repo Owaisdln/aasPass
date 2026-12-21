@@ -244,6 +244,8 @@ export type Order = {
   fulfillmentType: FulfillmentType;
   subtotal: number;
   discountAmount: number;
+  /** Coupon applied by the customer, if any. */
+  couponCode?: string | null;
   taxAmount: number;
   deliveryFee: number;
   totalAmount: number;
@@ -266,3 +268,44 @@ export type VendorSession = {
   name: string;
   demoShopId?: string;
 };
+
+// ---------------- Coupons & offers (/coupons/store/me) ----------------
+export type CouponDiscountType = "PERCENTAGE" | "FREE_DELIVERY";
+
+export type Coupon = {
+  id: string;
+  code: string;
+  title: string;
+  description: string | null;
+  discountType: CouponDiscountType;
+  percentOff: number | null;
+  maxDiscountAmount: number | null;
+  minOrderAmount: number;
+  /** null = aasPass-wide offer (not editable by the store). */
+  storeId: string | null;
+  startsAt: string;
+  endsAt: string | null;
+  usageLimit: number | null;
+  perUserLimit: number;
+  usedCount: number;
+  isActive: boolean;
+  createdAt: string;
+};
+
+export type CreateCouponInput = {
+  code: string;
+  title: string;
+  description?: string;
+  discountType: CouponDiscountType;
+  percentOff?: number;
+  maxDiscountAmount?: number;
+  minOrderAmount?: number;
+  /** ISO date-time; omit for no expiry. */
+  endsAt?: string;
+  usageLimit?: number;
+  perUserLimit?: number;
+};
+
+export type UpdateCouponInput = Partial<
+  Pick<Coupon, "isActive" | "title" | "minOrderAmount" | "usageLimit" | "perUserLimit">
+> & { endsAt?: string | null };

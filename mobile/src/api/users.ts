@@ -22,6 +22,8 @@ export type UserSessionResponse = {
   lastActivityAt: string;
   createdAt: string;
   revokedAt: string | null;
+  /** Set by the backend for the session making the request. */
+  current?: boolean;
 };
 
 export const getMe = () => apiFetch<UserResponse>("/users/me");

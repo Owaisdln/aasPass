@@ -1,11 +1,11 @@
 import React, { useEffect } from "react";
-import { StyleSheet, Text, View, ScrollView, Image, Pressable } from "react-native";
+import { StyleSheet, Text, View, ScrollView, Pressable } from "react-native";
 import { ChevronRight, Heart, PackageCheck, ShoppingBag } from "lucide-react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, radius, spacing } from "../theme";
-import { Empty, FloatingCartBar, QuantityControl, ScreenHeader } from "../components";
+import { Empty, FloatingCartBar, ProductImage, QuantityControl, ScreenHeader } from "../components";
 import { getStore } from "../data";
 import { categoryColors, formatMoney, getStockStatus } from "../model";
 import { productQuery } from "../queries";
@@ -47,7 +47,6 @@ export function ProductDetailScreen({ productId }: { productId: string }) {
   const discount =
     product.mrp > product.price ? Math.round((1 - product.price / product.mrp) * 100) : 0;
 
-  const imageSource = typeof product.image === "string" ? { uri: product.image } : product.image;
 
   return (
     <View style={styles.container}>
@@ -74,7 +73,7 @@ export function ProductDetailScreen({ productId }: { productId: string }) {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         {/* Large Product Image Box */}
         <View style={[styles.imageContainer, { backgroundColor: style.bg }]}>
-          <Image source={imageSource} style={styles.productImage} resizeMode="contain" />
+          <ProductImage product={product} style={styles.productImage} />
         </View>
 
         {/* Primary Info */}

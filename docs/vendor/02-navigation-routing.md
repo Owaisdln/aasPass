@@ -6,24 +6,24 @@
 
 ## Purpose
 
-The aasPass Vendor application provides complete administrative functionality across both native devices (via **Expo Router**) and desktop browsers (via **TanStack Router / Start**). This document outlines both route trees, file-system mapping conventions, URL parameters, and authentication gatekeeping.
+The aasPass Vendor application provides complete administrative functionality on Android, iOS, and the web through a single router, **Expo Router**. This document outlines the route tree, file-system mapping conventions, URL parameters, and authentication gatekeeping.
 
 ---
 
-## Architecture Comparison
+## Routing Conventions
 
-| Feature | Expo Router (`vendor/app/`) | TanStack Router (`vendor/src/routes/`) |
-|---|---|---|
-| **Primary Platform** | Android, iOS, Expo Web | Modern Desktop / Full-width Web |
-| **Routing Pattern** | File-system based | File-system based (auto-generated tree) |
-| **Dynamic Segments** | `[param].tsx` syntax | `$param.tsx` syntax |
-| **Layouts** | `_layout.tsx` (Stack / Tabs) | `__root.tsx` (Outlet based) |
-| **Type Safety** | Path autocompletion via Expo CLI | Fully typed routes via `routeTree.gen.ts` |
-| **Link Component** | `<Link href="...">` / `router.push()` | `<Link to="...">` / `navigate()` |
+| Feature | Expo Router (`vendor/app/`) |
+|---|---|
+| **Platforms** | Android, iOS, web (Expo web via Metro) |
+| **Routing Pattern** | File-system based |
+| **Dynamic Segments** | `[param].tsx` syntax |
+| **Layouts** | `_layout.tsx` (Stack / Tabs) |
+| **Type Safety** | Typed routes (`experiments.typedRoutes` in `app.json`) |
+| **Link Component** | `<Link href="...">` / `router.push()` |
 
 ---
 
-## 1. Expo Router Route Tree (`vendor/app/`)
+## Expo Router Route Tree (`vendor/app/`)
 
 ### File-to-Route Mapping
 
@@ -69,28 +69,6 @@ The bottom tab navigator defines 3 primary tabs:
 
 ---
 
-## 2. TanStack Router Route Tree (`vendor/src/routes/`)
-
-TanStack Start generates `vendor/src/routeTree.gen.ts` from files in `vendor/src/routes/`:
-
-### File-to-Route Mapping
-
-| Route File | URL Path | Description |
-|---|---|---|
-| `__root.tsx` | `/` (Shell) | Main header navigation, store badge, Toaster |
-| `index.tsx` | `/` | Vendor login, demo mode trigger |
-| `connect.tsx` | `/connect` | API and Supabase endpoint setup |
-| `orders.index.tsx` | `/orders` | Order management dashboard |
-| `orders.$orderId.tsx` | `/orders/:orderId` | Order details, customer address, invoice |
-| `products.index.tsx` | `/products` | Catalog table, stock levels, quick filters |
-| `products.new.tsx` | `/products/new` | Master product selection & pricing form |
-| `products.$productId.tsx` | `/products/:productId` | Edit selling price, OCC stock adjustments |
-| `store.index.tsx` | `/store` | Store profile form, business registration, GST |
-| `store.hours.tsx` | `/store/hours` | Weekly hours table with quick toggle |
-| `store.delivery.tsx` | `/store/delivery` | Delivery radius, charges, minimum order |
-
----
-
 ## Route Protection & Redirect Flows
 
 ### Unauthenticated State
@@ -100,5 +78,5 @@ TanStack Start generates `vendor/src/routeTree.gen.ts` from files in `vendor/src
   2. **Sign In With Supabase (Live Mode)**: Authenticates against the backend Supabase instance and retrieves a valid JWT access token.
 
 ### Authenticated State
-- Attempting to visit `/` when already logged in automatically redirects to `/orders` (or `/(tabs)/orders` on mobile).
+- Attempting to visit `/` when already logged in automatically redirects to `/(tabs)/orders`.
 - The `/connect` route is always accessible from both sign-in and account menus to allow updating backend hostnames or ports (e.g., when testing across LAN IP addresses).

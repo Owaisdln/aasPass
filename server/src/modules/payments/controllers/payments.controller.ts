@@ -8,6 +8,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
+import { Throttle } from '@nestjs/throttler';
+
 import { AuthenticatedUser } from '../../auth/decorators/authenticated-user.decorator';
 import { SupabaseAuthGuard } from '../../auth/guards/supabase-auth.guard';
 
@@ -91,6 +93,8 @@ export class PaymentsController {
     );
   }
 
+  // Refund requests: 5 per minute per IP.
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('refunds')
   async createRefund(
     @AuthenticatedUser()

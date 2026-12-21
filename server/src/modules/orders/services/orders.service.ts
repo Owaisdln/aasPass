@@ -17,9 +17,14 @@ import {
   PaymentStatus,
   PaymentTransactionStatus,
   Prisma,
+  RefundStatus,
   ReplacementStatus,
   StoreStatus,
 } from '@prisma/client';
+
+import { getRefundableAmount } from '../../payments/utils/refundable-amount';
+import { CouponsService } from '../../coupons/services/coupons.service';
+import { calculateDeliveryFee } from '../utils/delivery-fee';
 
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { OrdersUpdatesGateway } from '../../realtime/orders-updates.gateway';
@@ -113,6 +118,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly orderUpdates: OrdersUpdatesGateway,
+    private readonly coupons: CouponsService,
   ) {}
 
   async create(
@@ -220,19 +226,6 @@ export class OrdersService {
           );
         }
 
-        const cartSubtotal =
-          new Prisma.Decimal(cart.subtotal);
-
-        if (
-          deliverySettings &&
-          cartSubtotal.lessThan(
-            deliverySettings.minimumOrderAmount,
-          )
-        ) {
-          throw new BadRequestException(
-            `Minimum order amount is ${deliverySettings.minimumOrderAmount.toString()}`,
-          );
-        }
 
         const storeProductIds =
           cart.items.map(
@@ -310,14 +303,22 @@ export class OrdersService {
               );
             }
 
+            // Charge the store's CURRENT price and GST rate, not the values
+            // saved when the item was added to the cart (those can be stale,
+            // e.g. a mistaken low price that the store has since fixed).
+            const currentSellingPrice =
+              new Prisma.Decimal(storeProduct.sellingPrice);
+            const currentMrp =
+              new Prisma.Decimal(storeProduct.mrp);
+            const currentGstRate =
+              new Prisma.Decimal(storeProduct.masterProduct.gstRate);
+
             const itemSubtotal =
-              new Prisma.Decimal(
-                cartItem.sellingPriceSnapshot,
-              ).mul(cartItem.quantity);
+              currentSellingPrice.mul(cartItem.quantity);
 
             const itemTax =
               itemSubtotal
-                .mul(cartItem.gstRateSnapshot)
+                .mul(currentGstRate)
                 .div(100);
 
             subtotal =
@@ -340,13 +341,13 @@ export class OrdersService {
                 cartItem.unitSnapshot,
 
               mrpSnapshot:
-                cartItem.mrpSnapshot,
+                currentMrp,
 
               sellingPriceSnapshot:
-                cartItem.sellingPriceSnapshot,
+                currentSellingPrice,
 
               gstRateSnapshot:
-                cartItem.gstRateSnapshot,
+                currentGstRate,
 
               subtotal:
                 itemSubtotal,
@@ -361,6 +362,18 @@ export class OrdersService {
                 userId,
             };
           });
+
+        // Minimum order is checked against the current prices too.
+        if (
+          deliverySettings &&
+          subtotal.lessThan(
+            deliverySettings.minimumOrderAmount,
+          )
+        ) {
+          throw new BadRequestException(
+            `Minimum order amount is ${deliverySettings.minimumOrderAmount.toString()}`,
+          );
+        }
 
         /*
          * Inventory deduction
@@ -481,32 +494,28 @@ export class OrdersService {
           });
         }
 
-        const discountAmount =
-          new Prisma.Decimal(0);
+        const deliveryFee = calculateDeliveryFee(
+          dto.fulfillmentType,
+          subtotal,
+          deliverySettings,
+        );
 
-        let deliveryFee =
-          new Prisma.Decimal(0);
-
-        if (
-          dto.fulfillmentType ===
-          FulfillmentType.DELIVERY
-        ) {
-          if (
-            deliverySettings &&
-            deliverySettings.freeDeliveryAbove !==
-              null &&
-            subtotal.greaterThanOrEqualTo(
-              deliverySettings.freeDeliveryAbove,
-            )
-          ) {
-            deliveryFee =
-              new Prisma.Decimal(0);
-          } else if (deliverySettings) {
-            deliveryFee =
-              new Prisma.Decimal(
-                deliverySettings.deliveryCharge,
-              );
-          }
+        // Coupon: re-checked here against the real order (never trust the
+        // app's preview). Percentage coupons discount the item total; free
+        // delivery coupons discount exactly the delivery fee.
+        let discountAmount = new Prisma.Decimal(0);
+        let appliedCoupon: { id: string; code: string } | null = null;
+        if (dto.couponCode) {
+          const reserved = await this.coupons.reserveForOrder(tx, {
+            code: dto.couponCode,
+            userId,
+            storeId: cart.storeId,
+            subtotal,
+            deliveryFee,
+            isDelivery: dto.fulfillmentType === FulfillmentType.DELIVERY,
+          });
+          discountAmount = reserved.discount;
+          appliedCoupon = { id: reserved.coupon.id, code: reserved.coupon.code };
         }
 
         const totalAmount =
@@ -540,6 +549,8 @@ export class OrdersService {
               subtotal,
 
               discountAmount,
+
+              couponCode: appliedCoupon?.code ?? null,
 
               taxAmount,
 
@@ -621,6 +632,23 @@ export class OrdersService {
               ORDER_WITH_ITEMS_INCLUDE,
           });
 
+        if (appliedCoupon) {
+          await this.coupons.recordRedemption(
+            tx,
+            appliedCoupon.id,
+            userId,
+            order.id,
+            discountAmount,
+          );
+        }
+
+        // Empty the cart once its items became an order. The cart row is
+        // reused for this user+store, so leftover items would otherwise come
+        // back the next time the customer adds something from this store.
+        await tx.cartItem.deleteMany({
+          where: { cartId: cart.id },
+        });
+
         await tx.cart.update({
           where: {
             id: cart.id,
@@ -629,6 +657,12 @@ export class OrdersService {
           data: {
             status:
               CartStatus.CHECKED_OUT,
+
+            subtotal: 0,
+            discountAmount: 0,
+            taxAmount: 0,
+            deliveryFee: 0,
+            totalAmount: 0,
 
             updatedBy:
               userId,
@@ -770,6 +804,20 @@ export class OrdersService {
         await this.settleCodPaymentOnDelivery(tx, order.id, userId, now);
       }
 
+      // Rejected or failed orders: cancel an unpaid payment, or queue a
+      // refund for one that was already paid.
+      if (status === OrderStatus.CANCELLED || status === OrderStatus.FAILED) {
+        await this.settlePaymentOnCancel(
+          tx,
+          order.id,
+          userId,
+          remarks ??
+            (status === OrderStatus.CANCELLED
+              ? 'Order rejected by the store'
+              : 'Order could not be delivered'),
+        );
+      }
+
       const result = await tx.order.findUnique({
         where: { id: order.id },
         include: ORDER_WITH_ITEMS_INCLUDE,
@@ -829,6 +877,60 @@ export class OrdersService {
       where: { id: orderId },
       data: { paymentStatus: PaymentStatus.PAID, updatedBy: userId },
     });
+  }
+
+  /**
+   * Keeps the payment consistent when an order is cancelled or fails.
+   * - Not paid yet (PENDING / AUTHORIZED, e.g. cash on delivery): the payment
+   *   and the order's paymentStatus become CANCELLED.
+   * - Already paid: a PENDING refund is queued for whatever is still
+   *   refundable, so the money is returned through the normal refund flow.
+   */
+  private async settlePaymentOnCancel(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    userId: string,
+    reason: string,
+  ): Promise<void> {
+    // The coupon use goes back to the customer whatever the payment state.
+    await this.coupons.releaseForOrder(tx, orderId);
+
+    const payment = await tx.payment.findUnique({ where: { orderId } });
+    if (!payment) return;
+
+    if (
+      payment.paymentStatus === PaymentStatus.PENDING ||
+      payment.paymentStatus === PaymentStatus.AUTHORIZED
+    ) {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { paymentStatus: PaymentStatus.CANCELLED, updatedBy: userId },
+      });
+      await tx.order.update({
+        where: { id: orderId },
+        data: { paymentStatus: PaymentStatus.CANCELLED, updatedBy: userId },
+      });
+      return;
+    }
+
+    if (
+      payment.paymentStatus === PaymentStatus.PAID ||
+      payment.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED
+    ) {
+      const refundable = await getRefundableAmount(tx, payment);
+      if (refundable.greaterThan(0)) {
+        await tx.refund.create({
+          data: {
+            paymentId: payment.id,
+            refundAmount: refundable,
+            refundStatus: RefundStatus.PENDING,
+            refundReason: reason,
+            createdBy: userId,
+            updatedBy: userId,
+          },
+        });
+      }
+    }
   }
 
   async proposeOrderItemReplacement(
@@ -1237,6 +1339,41 @@ export class OrdersService {
           );
         }
 
+        // Flip the status FIRST, and only if nobody changed the order since we
+        // read it (same optimistic `version` check the store uses). If the
+        // store dispatched it at the same moment, this matches 0 rows and we
+        // stop before touching stock — dispatched goods are never restocked.
+        const changed = await tx.order.updateMany({
+          where: {
+            id: order.id,
+            version: order.version,
+            status: { in: cancellableStatuses },
+            deletedAt: null,
+          },
+          data: {
+            status: OrderStatus.CANCELLED,
+            cancelledAt: new Date(),
+            updatedBy: userId,
+            version: { increment: 1 },
+          },
+        });
+
+        if (changed.count !== 1) {
+          throw new ConflictException(
+            'This order was just updated by the store and can no longer be cancelled here. Refresh and try again.',
+          );
+        }
+
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: order.id,
+            previousStatus: order.status,
+            newStatus: OrderStatus.CANCELLED,
+            remarks: reason ?? 'Order cancelled by customer',
+            createdBy: userId,
+          },
+        });
+
         await restoreOrderInventory(
           tx,
           order,
@@ -1256,43 +1393,12 @@ export class OrdersService {
           },
         });
 
-        await tx.order.update({
-          where: {
-            id: order.id,
-          },
-
-          data: {
-            status:
-              OrderStatus.CANCELLED,
-
-            cancelledAt:
-              new Date(),
-
-            updatedBy:
-              userId,
-
-            version: {
-              increment: 1,
-            },
-
-            statusHistory: {
-              create: {
-                previousStatus:
-                  order.status,
-
-                newStatus:
-                  OrderStatus.CANCELLED,
-
-                remarks:
-                  reason ??
-                  'Order cancelled by customer',
-
-                createdBy:
-                  userId,
-              },
-            },
-          },
-        });
+        await this.settlePaymentOnCancel(
+          tx,
+          order.id,
+          userId,
+          reason ?? 'Order cancelled by customer',
+        );
 
         const updated =
           await tx.order.findUnique({

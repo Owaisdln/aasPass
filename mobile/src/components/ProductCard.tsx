@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, View, Image, Pressable } from "react-native";
+import { StyleSheet, Text, View, Pressable } from "react-native";
 import { Heart } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { colors, radius, shadows, spacing } from "../theme";
@@ -7,6 +7,7 @@ import { categoryColors, formatMoney, getStockStatus, type Product } from "../mo
 import { useAppStore } from "../store";
 import { StockLabel } from "./StockLabel";
 import { QuantityControl } from "./QuantityControl";
+import { ProductImage } from "./ProductImage";
 
 export function ProductCard({ product }: { product: Product }) {
   const router = useRouter();
@@ -19,7 +20,6 @@ export function ProductCard({ product }: { product: Product }) {
   const discount =
     product.mrp > product.price ? Math.round((1 - product.price / product.mrp) * 100) : 0;
 
-  const imageSource = typeof product.image === "string" ? { uri: product.image } : product.image;
 
   const handlePress = () => {
     router.push({
@@ -31,7 +31,7 @@ export function ProductCard({ product }: { product: Product }) {
   return (
     <View style={styles.card}>
       <Pressable onPress={handlePress} style={[styles.imageContainer, { backgroundColor: style.bg }]}>
-        <Image source={imageSource} style={styles.image} resizeMode="contain" />
+        <ProductImage product={product} style={styles.image} />
         {!stock.available && (
           <View style={styles.soldOutBanner}>
             <Text style={styles.soldOutText}>Sold out</Text>
@@ -88,7 +88,6 @@ export function ProductCard({ product }: { product: Product }) {
 export function MiniProductCard({ product }: { product: Product }) {
   const router = useRouter();
   const style = categoryColors[product.category] ?? { bg: colors.freshSoft, text: colors.freshText };
-  const imageSource = typeof product.image === "string" ? { uri: product.image } : product.image;
 
   return (
     <Pressable
@@ -101,7 +100,7 @@ export function MiniProductCard({ product }: { product: Product }) {
       style={({ pressed }) => [styles.miniCard, pressed && styles.pressed]}
     >
       <View style={[styles.miniImageContainer, { backgroundColor: style.bg }]}>
-        <Image source={imageSource} style={styles.miniImage} resizeMode="contain" />
+        <ProductImage product={product} style={styles.miniImage} />
       </View>
       <Text style={styles.miniName} numberOfLines={2}>
         {product.name}

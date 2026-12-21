@@ -25,6 +25,9 @@ import type {
   UpdateDeliverySettingsInput,
   UpdateStoreInput,
   UpdateStoreProductInput,
+  Coupon,
+  CreateCouponInput,
+  UpdateCouponInput,
 } from "../model";
 import { applyStockChange, nextOrderStatuses, validatePrice } from "../rules";
 import { isLive, useSession } from "../session";
@@ -40,6 +43,7 @@ type BackendOrderResponse = {
   fulfillmentType: "DELIVERY" | "PICKUP";
   subtotal: number;
   discountAmount: number;
+  couponCode?: string | null;
   taxAmount: number;
   deliveryFee: number;
   totalAmount: number;
@@ -76,6 +80,7 @@ const mapBackendOrder = (order: BackendOrderResponse): Order => ({
   fulfillmentType: order.fulfillmentType,
   subtotal: order.subtotal,
   discountAmount: order.discountAmount,
+  couponCode: order.couponCode ?? null,
   taxAmount: order.taxAmount,
   deliveryFee: order.deliveryFee,
   totalAmount: order.totalAmount,
@@ -284,6 +289,50 @@ export const updateDelivery = async (
     return apiFetch("/stores/me/delivery-settings", { method: "PATCH", body: body(input) });
   db.delivery = { ...db.delivery, ...input };
   return wait(db.delivery);
+};
+
+// ---------------- Coupons & offers (/coupons/store/me) ----------------
+// Sample-store mode keeps coupons in memory for the session.
+let demoCoupons: Coupon[] = [];
+
+export const getCoupons = async (): Promise<Coupon[]> =>
+  isLive() ? apiFetch("/coupons/store/me") : wait(demoCoupons);
+
+export const createCoupon = async (input: CreateCouponInput): Promise<Coupon> => {
+  const payload = { ...input, code: input.code.trim().toUpperCase(), title: input.title.trim() };
+  if (isLive()) return apiFetch("/coupons/store/me", { method: "POST", body: body(payload) });
+  if (demoCoupons.some((c) => c.code === payload.code)) {
+    throw new Error("This coupon code is already in use. Pick another code.");
+  }
+  const coupon: Coupon = {
+    id: `demo-coupon-${Date.now()}`,
+    code: payload.code,
+    title: payload.title,
+    description: payload.description ?? null,
+    discountType: payload.discountType,
+    percentOff: payload.discountType === "PERCENTAGE" ? (payload.percentOff ?? 0) : null,
+    maxDiscountAmount: payload.discountType === "PERCENTAGE" ? (payload.maxDiscountAmount ?? null) : null,
+    minOrderAmount: payload.minOrderAmount ?? 0,
+    storeId: db.store?.id ?? null,
+    startsAt: new Date().toISOString(),
+    endsAt: payload.endsAt ?? null,
+    usageLimit: payload.usageLimit ?? null,
+    perUserLimit: payload.perUserLimit ?? 1,
+    usedCount: 0,
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  };
+  demoCoupons = [coupon, ...demoCoupons];
+  return wait(coupon);
+};
+
+export const updateCoupon = async (id: string, input: UpdateCouponInput): Promise<Coupon> => {
+  if (isLive())
+    return apiFetch(`/coupons/store/me/${encodeURIComponent(id)}`, { method: "PATCH", body: body(input) });
+  const coupon = demoCoupons.find((c) => c.id === id);
+  if (!coupon) throw new Error("Coupon not found");
+  Object.assign(coupon, input);
+  return wait(coupon);
 };
 
 // ---------------- Catalog (/catalog) ----------------

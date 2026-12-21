@@ -65,7 +65,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 
 The app dynamically resolves the API and Supabase endpoints by checking:
 1. Persisted device settings stored in `aaspass.vendor.connection.v1`.
-2. Environment variables (`EXPO_PUBLIC_AASPASS_API_URL`, `EXPO_PUBLIC_AASPASS_SUPABASE_URL`, `EXPO_PUBLIC_AASPASS_SUPABASE_ANON_KEY`, or `VITE_*` equivalents).
+2. Environment variables (`EXPO_PUBLIC_AASPASS_API_URL`, `EXPO_PUBLIC_AASPASS_SUPABASE_URL`, `EXPO_PUBLIC_AASPASS_SUPABASE_ANON_KEY`).
 3. Fallback defaults (`http://localhost:3000`).
 
 This enables merchants running physical mobile devices or Android emulators to easily point the app to a machine's LAN IP address via the **Connect to server** screen without recompiling.

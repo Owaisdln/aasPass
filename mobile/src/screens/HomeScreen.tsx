@@ -35,6 +35,7 @@ import {
   StoreCard,
 } from "../components";
 import { getProduct, logoMark } from "../data";
+import { categoryImages } from "../categoryImages";
 import {
   categoryColors,
   getStoreHoursStatus,
@@ -60,15 +61,6 @@ const categoryIcons: Record<Category, LucideIcon> = {
   Health: Cross,
 };
 
-const categoryImages: Record<string, number> = {
-  "Fruits & Vegetables": require("../../assets/fresh-basket.jpg"),
-  "Dairy, Bread & Eggs": require("../../assets/milk.jpg"),
-  "Snacks & Drinks": require("../../assets/snacks.jpg"),
-  Staples: require("../../assets/bread.jpg"),
-  "Personal Care": require("../../assets/personal-care.jpg"),
-  Household: require("../../assets/household.jpg"),
-  Health: require("../../assets/pharmacy-kit.jpg"),
-};
 
 const categoryOrder = [
   "Fruits & Vegetables",

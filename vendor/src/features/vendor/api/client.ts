@@ -18,6 +18,12 @@ export const setApiAccessToken = (token: string | null) => {
 };
 export const getApiAccessToken = () => accessToken;
 
+/** Called when the backend answers 401 to a request that carried a token. */
+let unauthorizedHandler: (() => void) | null = null;
+export const onUnauthorized = (handler: (() => void) | null) => {
+  unauthorizedHandler = handler;
+};
+
 /** True when the app can talk to the real backend. */
 export const isBackendConfigured = () => Boolean(getBaseUrl() && accessToken);
 
@@ -43,6 +49,9 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   });
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null);
+  // The server rejected the login we sent (expired demo session, signed-out
+  // or revoked token): let the app sign out instead of failing every screen.
+  if (response.status === 401 && accessToken) unauthorizedHandler?.();
   if (!response.ok) {
     const message = (body as { message?: string | string[] } | null)?.message;
     throw new ApiError(

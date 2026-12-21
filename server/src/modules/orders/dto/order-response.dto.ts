@@ -23,6 +23,8 @@ export class OrderResponseDto {
 
   subtotal: number;
   discountAmount: number;
+  /** Coupon code applied at checkout, if any. */
+  couponCode: string | null;
   taxAmount: number;
   deliveryFee: number;
   totalAmount: number;

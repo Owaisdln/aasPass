@@ -9,12 +9,7 @@
     "noImplicitReturns": true,
     "noPropertyAccessFromIndexSignature": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "paths": {
-      "@/*": [
-        "./src/*"
-      ]
-    }
+    "exactOptionalPropertyTypes": true
   },
   "include": [
     "app/**/*.ts",
@@ -31,14 +26,6 @@
   ],
   "exclude": [
     "node_modules",
-    "src/routes",
-    "src/components",
-    "src/lib",
-    "src/hooks",
-    "src/features/vendor/components.tsx",
-    "src/features/vendor/product-form.tsx",
-    "src/features/vendor/queries.ts",
-    "src/features/vendor/rules.test.ts",
-    "src/test"
+    "src/features/vendor/rules.test.ts"
   ]
 }

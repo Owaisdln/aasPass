@@ -23,8 +23,8 @@ The vendor app allows store merchants to:
 
 | Document | Description |
 |---|---|
-| [App Bootstrap & Layout](./01-bootstrap-layout.md) | Entry points, layout shells, TanStack Query setup, theme tokens & design system |
-| [Navigation & Routing](./02-navigation-routing.md) | Dual routing engines: Expo Router (mobile/universal) & TanStack Start (web) |
+| [App Bootstrap & Layout](./01-bootstrap-layout.md) | Root layout, providers, TanStack Query setup, theme tokens & design system |
+| [Navigation & Routing](./02-navigation-routing.md) | Expo Router route tree, tab navigator, and auth redirects |
 | [Session & State Management](./03-session-state.md) | Zustand `useSession`, SecureStore/AsyncStorage persistence, demo vs live mode |
 | [Domain Models & Business Rules](./04-domain-models-rules.md) | Core TypeScript types, OCC versioning, price validation, stock delta rules, order status machine |
 | [API Layer & Integration](./05-api-layer.md) | HTTP client, Supabase authentication, connection settings, REST endpoints, real-time catalog sync |
@@ -34,10 +34,10 @@ The vendor app allows store merchants to:
 
 ## Architecture Overview
 
-The vendor application is engineered with a **dual-target UI architecture**:
-1. **Universal Native/Expo Target (`vendor/app/`)**: Powered by Expo Router and React Native, targeting Android, iOS, and mobile web with native components (`ScrollView`, `Pressable`, `TextInput`).
-2. **Modern Web Target (`vendor/src/routes/`)**: Powered by TanStack Start / Router and Vite/Tailwind, targeting full desktop web vendor dashboards with Radix UI / shadcn primitives.
-3. **Shared Business Core (`vendor/src/features/vendor/`)**: Both UI targets share 100% of the domain models, validation rules, demo mock datasets, Zustand session state, TanStack Query hooks, and API adapters.
+The vendor application is a single **Expo / React Native** app:
+1. **Screens (`vendor/app/`)**: Expo Router is the only router. The same screens run on Android, iOS, and the web (Expo web, bundled by Metro — `web.bundler: "metro"` in `app.json`), built from React Native components (`ScrollView`, `Pressable`, `TextInput`).
+2. **Shared UI (`vendor/src/native/`)**: Cross-platform primitives, palette, toasts, confirmation dialogs, and the offline banner.
+3. **Business Core (`vendor/src/features/vendor/`)**: Domain models, validation rules, demo mock datasets, Zustand session state, and API adapters (live backend vs in-memory demo). Screens query data with TanStack Query directly.
 
 ```
 vendor/
@@ -63,31 +63,24 @@ vendor/
 │   │   ├── model.ts                  ← Domain types mirroring NestJS DTOs
 │   │   ├── rules.ts                  ← Pure business rules (pricing, stock deltas, order states)
 │   │   ├── session.ts                ← Zustand session store (mode, token, persistence)
-│   │   ├── queries.ts                ← TanStack Query options & mutation wrappers
 │   │   ├── demo-data.ts              ← Realistic offline mock dataset
-│   │   ├── components.tsx            ← Shared vendor UI components
-│   │   ├── product-form.tsx          ← Reusable product editor form
+│   │   ├── rules.test.ts             ← Vitest business-rule tests
 │   │   └── api/
 │   │       ├── client.ts             ← Fetch HTTP client with Bearer auth
 │   │       ├── config.ts             ← API & Supabase connection URL resolution
 │   │       ├── auth.ts               ← Supabase Auth sign-in / sign-out
+│   │       ├── env.d.ts              ← Types for EXPO_PUBLIC_* env vars
 │   │       └── vendor.ts             ← Unified API adapters (switches live API vs demo DB)
 │   ├── native/
-│   │   └── ui.tsx                    ← Cross-platform UI primitives for Expo Router
-│   ├── routes/                       ← TanStack Start web file-system routes
-│   │   ├── __root.tsx                ← Web shell (query client, header tabs)
-│   │   ├── index.tsx                 ← Web sign-in
-│   │   ├── connect.tsx               ← Web connection config
-│   │   ├── orders.index.tsx          ← Web orders dashboard
-│   │   ├── orders.$orderId.tsx       ← Web order details
-│   │   ├── products.index.tsx        ← Web product catalog
-│   │   ├── products.new.tsx          ← Web product creation
-│   │   ├── products.$productId.tsx   ← Web product edit & stock
-│   │   ├── store.index.tsx           ← Web store profile
-│   │   ├── store.hours.tsx           ← Web hours editor
-│   │   └── store.delivery.tsx        ← Web delivery settings
-│   ├── components/ui/                ← Radix UI web primitives (dialog, button, table, etc.)
-│   └── styles.css                    ← Tailwind CSS v4 design tokens
+│   │   ├── ui.tsx                    ← Cross-platform UI primitives & useVendorMutation
+│   │   ├── palette.ts                ← Color tokens
+│   │   ├── toast.tsx                 ← Toast host & showToast()
+│   │   ├── dialogs.ts                ← Confirmation dialogs
+│   │   └── offline-banner.tsx        ← Connectivity banner
+│   └── assets/                       ← App icon & images
+├── app.json                          ← Expo config (Metro web bundler, typed routes)
+├── metro.config.js                   ← Metro bundler config
+├── vitest.config.ts                  ← Vitest config
 └── package.json
 ```
 
@@ -97,21 +90,19 @@ vendor/
 
 | Category | Technology | Version | Purpose |
 |---|---|---|---|
-| **Mobile Runtime** | React Native | 0.86.3 | Cross-platform mobile app |
-| **Mobile Framework** | Expo | ~57.0.24 | Universal runtime, tooling & CLI |
-| **Mobile Routing** | Expo Router | ~57.0.22 | File-system routing for native & Expo web |
-| **Web Framework** | TanStack Start | 1.168.60 | Full-stack SSR/SPA framework for web |
-| **Web Routing** | TanStack Router | 1.170.41 | Type-safe client-side routing for web |
-| **Bundler / Build** | Vite | ^6.3.5 | Fast web development & production build |
-| **Web Styling** | Tailwind CSS v4 | ^4.2.1 | Modern utility-first CSS |
-| **Web UI Primitives** | Radix UI | Various | Accessible headless UI components |
-| **Language** | TypeScript | ~5.8.2 | Strict type safety across mobile & web |
-| **Client State** | Zustand | ^5.0.3 | Persistent session management |
+| **Runtime** | React Native | 0.86.3 | Cross-platform app (Android, iOS, web via React Native Web 0.21.4) |
+| **Framework** | Expo | 57.0.31 | Universal runtime, tooling & CLI |
+| **Routing** | Expo Router | 57.0.29 | File-system routing for native & Expo web (the only router) |
+| **Bundler** | Metro (via Expo) | — | Native and web bundles (`web.bundler: "metro"`) |
+| **Language** | TypeScript | 6.0.3 | Strict type safety |
+| **Client State** | Zustand | ^5.0.15 | Persistent session management |
 | **Server State** | TanStack React Query | ^5.101.1 | Async caching, revalidation, and mutations |
 | **Auth** | Supabase JS | ^2.118.0 | Email/password authentication |
-| **Icons** | Lucide React / Lucide React Native | ^1.16.0 / ^1.47.0 | Consistent iconography |
-| **Storage** | Expo SecureStore & AsyncStorage | ~57.0.4 / 2.2.0 | Multi-platform secure storage |
-| **Testing** | Vitest | ^3.2.4 | Unit and business rule tests |
+| **Real-time** | socket.io-client | ^4.8.4 | Live order updates |
+| **Icons** | Lucide React Native | 1.61.0 | Consistent iconography |
+| **Storage** | Expo SecureStore & AsyncStorage | 57.0.4 / 2.2.0 | Multi-platform secure storage |
+| **Images** | Expo Image Picker | ~57.0.20 | Product photo selection |
+| **Testing** | Vitest | ^4.1.10 | Unit and business rule tests |
 
 ---
 

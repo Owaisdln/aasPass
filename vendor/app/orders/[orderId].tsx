@@ -253,7 +253,10 @@ export default function OrderDetailScreen() {
         <Card style={{ gap: 9 }}>
           <BillRow label="Items total" value={formatINR(value.subtotal)} />
           {value.discountAmount > 0 ? (
-            <BillRow label="Discount" value={`− ${formatINR(value.discountAmount)}`} />
+            <BillRow
+              label={value.couponCode ? `Coupon (${value.couponCode})` : "Discount"}
+              value={`− ${formatINR(value.discountAmount)}`}
+            />
           ) : null}
           {value.taxAmount > 0 ? <BillRow label="Tax" value={formatINR(value.taxAmount)} /> : null}
           <BillRow

@@ -12,6 +12,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { router, type Href } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronLeft } from "lucide-react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { palette } from "./palette";
@@ -76,8 +77,11 @@ export function TopBar({
   backFallback?: Href;
   right?: ReactNode;
 }) {
+  // Android draws edge-to-edge, so push the header below the status bar
+  // (and the notch on iOS) instead of rendering underneath it.
+  const insets = useSafeAreaInsets();
   return (
-    <View style={styles.topBar}>
+    <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
       {back ? (
         <Pressable
           onPress={() => {

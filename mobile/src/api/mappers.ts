@@ -60,6 +60,7 @@ export const mapOrder = (order: OrderResponse, fallbackStoreId: string): DemoOrd
   total: Number(order.totalAmount),
   subtotal: Number(order.subtotal),
   discountAmount: Number(order.discountAmount),
+  couponCode: order.couponCode ?? undefined,
   taxAmount: Number(order.taxAmount),
   deliveryFee: Number(order.deliveryFee),
   status: order.status,
@@ -67,8 +68,25 @@ export const mapOrder = (order: OrderResponse, fallbackStoreId: string): DemoOrd
   placedAt: order.placedAt,
   fulfilment: order.fulfillmentType === "PICKUP" ? "pickup" : "delivery",
   deliveryInstructions: order.deliveryInstructions ?? undefined,
+  deliveredAt: order.deliveredAt ?? undefined,
+  // The address as it was when the order was placed (not the currently selected one).
+  deliveryAddress: order.deliveryReceiverName
+    ? {
+        receiverName: order.deliveryReceiverName,
+        phone: order.deliveryPhone,
+        text: [
+          order.deliveryHouseNo,
+          order.deliveryStreet,
+          order.deliveryArea,
+          order.deliveryLandmark ? `Near ${order.deliveryLandmark}` : null,
+          `${order.deliveryCity}, ${order.deliveryState} ${order.deliveryPincode}`,
+        ]
+          .filter((part): part is string => Boolean(part && part.trim()))
+          .join(", "),
+      }
+    : undefined,
   payment: {
-    method: "COD",
+    method: order.paymentMethod && order.paymentMethod !== "COD" ? "ONLINE" : "COD",
     status: order.paymentStatus === "PAID" ? "PAID" : "PENDING",
   },
   replacements: order.items.flatMap((item) =>
@@ -97,5 +115,6 @@ export const mapSession = (session: UserSessionResponse, index: number): Session
   platform: session.os ?? session.deviceType,
   location: "—",
   lastActive: relative(session.lastActivityAt),
-  current: index === 0,
+  // Trust the backend's flag; fall back to "most recent" for older servers.
+  current: session.current ?? index === 0,
 });

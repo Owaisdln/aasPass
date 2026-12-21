@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import helmet from 'helmet';
 import { ConfigService } from '@nestjs/config';
 
 import { isCorsOriginAllowed } from './common/cors-origin';
@@ -7,6 +8,9 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+
+  // Standard security headers (no-sniff, frame-deny, HSTS, hides X-Powered-By…).
+  app.use(helmet());
 
   // Validate every request body against its DTO so bad input gets a clear
   // 400 ("price must be a number") instead of reaching the database and

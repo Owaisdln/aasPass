@@ -176,6 +176,21 @@ export class CartService {
         );
       }
 
+      // Reusing an abandoned or checked-out cart for this store: drop any
+      // items left in it so an old order's items can't silently come back.
+      const previous = await tx.cart.findUnique({
+        where: {
+          userId_storeId: { userId, storeId: storeProduct.storeId },
+        },
+        select: { id: true, status: true, deletedAt: true },
+      });
+      if (
+        previous &&
+        (previous.status !== CartStatus.ACTIVE || previous.deletedAt)
+      ) {
+        await tx.cartItem.deleteMany({ where: { cartId: previous.id } });
+      }
+
       // Reuse the unique user/store row, including previously abandoned carts.
       const cart = await tx.cart.upsert({
         where: {

@@ -9,6 +9,8 @@ export class CurrentUser {
     public readonly roleCode: string,
     public readonly permissions: string[],
     public readonly status: UserStatus,
+    /** Supabase login session (`session_id` claim); null for demo tokens. */
+    public readonly sessionId: string | null = null,
   ) {}
 
   hasRole(role: string): boolean {

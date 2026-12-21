@@ -72,6 +72,7 @@ export class OrdersMapper {
 
       subtotal: Number(order.subtotal),
       discountAmount: Number(order.discountAmount),
+      couponCode: order.couponCode,
       taxAmount: Number(order.taxAmount),
       deliveryFee: Number(order.deliveryFee),
       totalAmount: Number(order.totalAmount),

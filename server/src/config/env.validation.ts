@@ -16,6 +16,8 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
 
   SUPABASE_CATALOG_BUCKET: z.string().min(1).default('aaspass-catalog'),
+
+  SUPABASE_INVOICE_BUCKET: z.string().min(1).default('aaspass-invoices'),
 });
 
 export function validate(config: Record<string, unknown>) {

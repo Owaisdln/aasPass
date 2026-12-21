@@ -23,6 +23,7 @@ import { PaymentResponseDto } from '../dto/payment-response.dto';
 import { VerifyPaymentDto } from '../dto/verify-payment.dto';
 
 import { PaymentsMapper } from '../mappers/payments.mapper';
+import { getRefundableAmount } from '../utils/refundable-amount';
 import {
   PAYMENT_WITH_TRANSACTIONS_INCLUDE,
 } from '../types/payments.types';
@@ -495,23 +496,28 @@ export class PaymentsService {
   ) {
     return this.prisma.$transaction(
       async (tx) => {
-        const payment =
-          await tx.payment.findFirst({
-            where: {
-              id: dto.paymentId,
+        // Lock this payment row for the rest of the transaction so two
+        // refund requests sent at the same time are handled one after the
+        // other (the second sees the first one's refund).
+        const locked = await tx.payment.updateMany({
+          where: {
+            id: dto.paymentId,
+            order: { userId, deletedAt: null },
+          },
+          data: { updatedBy: userId },
+        });
 
-              order: {
-                userId,
-                deletedAt: null,
-              },
-            },
-          });
-
-        if (!payment) {
+        if (locked.count !== 1) {
           throw new NotFoundException(
             'Payment not found',
           );
         }
+
+        const payment =
+          await tx.payment.findUniqueOrThrow({
+            where: { id: dto.paymentId },
+            include: { order: { select: { status: true } } },
+          });
 
         if (
           payment.paymentStatus !==
@@ -524,13 +530,32 @@ export class PaymentsService {
           );
         }
 
+        // Cancelled orders are refunded automatically; customers request
+        // refunds only for orders they received.
+        if (payment.order.status !== OrderStatus.DELIVERED) {
+          throw new ConflictException(
+            'Refunds can only be requested for delivered orders',
+          );
+        }
+
+        const pendingRefunds = await tx.refund.count({
+          where: {
+            paymentId: payment.id,
+            refundStatus: RefundStatus.PENDING,
+          },
+        });
+
+        if (pendingRefunds > 0) {
+          throw new ConflictException(
+            'A refund request for this payment is already being reviewed',
+          );
+        }
+
         const refundAmount =
           new Prisma.Decimal(dto.amount);
 
         const availableAmount =
-          payment.paidAmount.sub(
-            payment.refundedAmount,
-          );
+          await getRefundableAmount(tx, payment);
 
         if (
           refundAmount.greaterThan(

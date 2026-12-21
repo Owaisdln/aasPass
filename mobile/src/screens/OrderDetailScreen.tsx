@@ -24,7 +24,12 @@ import { getProduct, getStore } from "../data";
 import { formatMoney, isOrderCancellable, type OrderItemReplacement } from "../model";
 import { useAppStore, useSelectedAddress } from "../store";
 import { deliveryInstructionOptions } from "./CheckoutScreen";
-import { buildInvoiceHtml, downloadInvoicePdf } from "../utils/invoice";
+import {
+  buildInvoiceHtml,
+  downloadInvoicePdf,
+  type InvoiceDetails,
+  type InvoiceKind,
+} from "../utils/invoice";
 
 export function OrderDetailScreen({ orderId }: { orderId: string }) {
   const order = useAppStore((state) => state.orders.find((item) => item.id === orderId));
@@ -67,6 +72,16 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
 
   const canCancel = isOrderCancellable(order.status);
   const isCancelled = order.status === "CANCELLED" || order.status === "FAILED";
+  // Prefer the address saved with the order; fall back to the selected
+  // address only for local demo orders that have no snapshot.
+  const deliveryAddressText =
+    order.deliveryAddress?.text ??
+    (address ? `${address.line1}, ${address.line2}, ${address.city} ${address.pincode}` : undefined);
+  // An invoice only exists once the order is delivered; before that the
+  // customer can download an order summary. Nothing for cancelled orders.
+  const documentKind: InvoiceKind | null =
+    order.status === "DELIVERED" ? "invoice" : isCancelled ? null : "summary";
+  const documentLabel = documentKind === "invoice" ? "invoice" : "order summary";
   const canReorder = order.status === "DELIVERED" || isCancelled;
 
   const handleCancel = () => {
@@ -106,6 +121,7 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
   };
 
   const handleDownloadInvoice = async () => {
+    if (!documentKind) return;
     setIsGeneratingInvoice(true);
     try {
       const lines = order.lines ?? order.items.map((line) => {
@@ -117,18 +133,28 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
           price: product?.price ?? 0,
         };
       });
-      const invoice = {
+      const invoice: InvoiceDetails = {
+        kind: documentKind,
         orderNumber: order.orderNumber ?? order.id,
         placedAt: new Date(order.placedAt).toLocaleString("en-IN"),
+        ...(order.deliveredAt
+          ? { deliveredAt: new Date(order.deliveredAt).toLocaleString("en-IN") }
+          : {}),
         status: order.statusLabel ?? order.status,
         storeName: store?.name ?? "aasPass store",
         storePhone: store?.phone,
-        customerName: [firstName, lastName].filter(Boolean).join(" ") || "Customer",
+        storeAddress: store?.address,
+        // Bill to the receiver saved on the order, not the current profile.
+        customerName:
+          order.deliveryAddress?.receiverName ||
+          [firstName, lastName].filter(Boolean).join(" ") ||
+          "Customer",
         customerEmail: email,
-        customerPhone: phone,
+        customerPhone: order.deliveryAddress?.phone || phone,
+        deliveryAddress: order.fulfilment === "delivery" ? deliveryAddressText : undefined,
         fulfilment: order.fulfilment,
         paymentMethod: order.payment?.method === "COD" ? "Cash on delivery" : "Online payment",
-        paymentStatus: order.payment?.status ?? "Pending",
+        paymentStatus: order.payment?.status === "PAID" ? "Paid" : "Payment pending",
         lines,
         total: order.total,
         subtotal: order.subtotal,
@@ -141,26 +167,37 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
         await downloadInvoicePdf(invoice);
         Toast.show({
           type: "success",
-          text1: "Invoice downloaded",
+          text1: documentKind === "invoice" ? "Invoice downloaded" : "Order summary downloaded",
           text2: "The PDF has been saved to your downloads.",
         });
         return;
       }
 
       const html = buildInvoiceHtml(invoice);
-      const { uri } = await Print.printToFileAsync({ html });
+      // expo-print renders through a WebView; on some Android builds that
+      // never finishes. Fail with a message instead of spinning forever.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const { uri } = await Promise.race([
+        Print.printToFileAsync({ html }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Creating the PDF took too long. Please try again.")),
+            20_000,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
       if (!(await Sharing.isAvailableAsync())) {
         throw new Error("Sharing is unavailable on this device.");
       }
       await Sharing.shareAsync(uri, {
-        dialogTitle: "Share order invoice",
+        dialogTitle: `Share ${documentLabel}`,
         mimeType: "application/pdf",
         UTI: ".pdf",
       });
     } catch (error) {
       Toast.show({
         type: "error",
-        text1: "Could not generate invoice",
+        text1: `Could not generate ${documentLabel}`,
         text2: error instanceof Error ? error.message : "Please try again.",
       });
     } finally {
@@ -205,21 +242,23 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
         </View>
 
         <View style={styles.invoiceWrap}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Download invoice"
-            disabled={isGeneratingInvoice}
-            onPress={() => void handleDownloadInvoice()}
-            style={({ pressed }) => [
-              styles.invoiceBtn,
-              (pressed || isGeneratingInvoice) && styles.pressed,
-            ]}
-          >
-            <FileDown size={18} color={colors.primary} />
-            <Text style={styles.invoiceBtnText}>
-              {isGeneratingInvoice ? "Preparing invoice…" : "Download invoice"}
-            </Text>
-          </Pressable>
+          {documentKind ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Download ${documentLabel}`}
+              disabled={isGeneratingInvoice}
+              onPress={() => void handleDownloadInvoice()}
+              style={({ pressed }) => [
+                styles.invoiceBtn,
+                (pressed || isGeneratingInvoice) && styles.pressed,
+              ]}
+            >
+              <FileDown size={18} color={colors.primary} />
+              <Text style={styles.invoiceBtnText}>
+                {isGeneratingInvoice ? `Preparing ${documentLabel}…` : `Download ${documentLabel}`}
+              </Text>
+            </Pressable>
+          ) : null}
           {canReorder ? (
             <Pressable
               accessibilityRole="button"
@@ -282,10 +321,8 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
         <Section title={order.fulfilment === "delivery" ? "Delivery address" : "Pickup from"}>
           <Text style={styles.addressLine}>
             {order.fulfilment === "delivery"
-              ? address
-                ? `${address.line1}, ${address.line2}, ${address.city} ${address.pincode}`
-                : "Address details are unavailable"
-              : store?.name}
+              ? deliveryAddressText ?? "Address details are unavailable"
+              : [store?.name, store?.address].filter(Boolean).join(" · ")}
           </Text>
           {order.fulfilment === "delivery" && order.deliveryInstructions ? (
             <View style={styles.instructionBadge}>
@@ -325,6 +362,17 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
                     </View>
                   );
                 })}
+
+            {order.discountAmount ? (
+              <View style={styles.itemRow}>
+                <Text style={styles.itemNameText}>
+                  Coupon{order.couponCode ? ` (${order.couponCode})` : ""}
+                </Text>
+                <Text style={[styles.itemPriceText, { color: colors.primary }]}>
+                  −{formatMoney(order.discountAmount)}
+                </Text>
+              </View>
+            ) : null}
 
             <View style={styles.totalRow}>
               <Text style={styles.totalRowLabel}>

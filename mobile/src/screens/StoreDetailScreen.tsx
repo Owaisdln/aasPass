@@ -11,6 +11,7 @@ import {
   ProductCard,
   ScreenHeader,
   Stat,
+  StoreOffersStrip,
   StoreStatusBadge,
 } from "../components";
 import { getStoreHoursStatus } from "../model";
@@ -98,6 +99,8 @@ export function StoreDetailScreen({ storeId }: { storeId: string }) {
         <View style={styles.promiseWrap}>
           <DeliveryPromise store={store} />
         </View>
+
+        <StoreOffersStrip storeId={store.id} />
 
         {/* Shop essentials grid */}
         <View style={styles.productsSection}>

@@ -46,11 +46,24 @@ export type OrderResponse = {
   fulfillmentType: "DELIVERY" | "PICKUP";
   subtotal: number;
   discountAmount: number;
+  /** Coupon applied at checkout, if any. */
+  couponCode?: string | null;
   taxAmount: number;
   deliveryFee: number;
   totalAmount: number;
+  /** Address snapshot saved on the order when it was placed. */
+  deliveryReceiverName: string;
+  deliveryPhone: string;
+  deliveryHouseNo: string;
+  deliveryStreet: string | null;
+  deliveryArea: string;
+  deliveryLandmark: string | null;
+  deliveryCity: string;
+  deliveryState: string;
+  deliveryPincode: string;
   deliveryInstructions: string | null;
   placedAt: string;
+  deliveredAt?: string | null;
   cancelledAt: string | null;
   items: OrderItemResponse[];
 };
@@ -64,7 +77,12 @@ export const cancelOrder = (orderId: string, reason?: string) =>
     body: JSON.stringify(reason ? { reason } : {}),
   });
 
-export const createOrder = (body: { addressId: string; fulfillmentType: "DELIVERY" | "PICKUP"; notes?: string }) =>
+export const createOrder = (body: {
+  addressId: string;
+  fulfillmentType: "DELIVERY" | "PICKUP";
+  notes?: string;
+  couponCode?: string;
+}) =>
   apiFetch<OrderResponse>("/orders", { method: "POST", body: JSON.stringify(body) });
 
 export const respondToOrderItemReplacement = (

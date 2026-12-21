@@ -10,6 +10,7 @@ import { UserSessionResponseDto } from '../dto/user-session-response.dto';
 export class UserSessionMapper {
   toResponse(
     session: UserSession,
+    currentSessionId: string | null = null,
   ): UserSessionResponseDto {
     const parsed =
       BrowserParser.parse(
@@ -24,15 +25,17 @@ export class UserSessionMapper {
       lastActivityAt: session.lastActivityAt,
       createdAt: session.createdAt,
       revokedAt: session.revokedAt,
+      current: session.id === currentSessionId,
     };
   }
 
   toResponseList(
     sessions: UserSession[],
+    currentSessionId: string | null = null,
   ): UserSessionResponseDto[] {
     return sessions.map(
       (session) =>
-        this.toResponse(session),
+        this.toResponse(session, currentSessionId),
     );
   }
 }

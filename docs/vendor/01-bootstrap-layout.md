@@ -6,18 +6,18 @@
 
 ## Purpose
 
-This document covers the startup sequence, root layout configuration, providers, and layout styling across both the native/mobile app (`vendor/app/`) and the web application (`vendor/src/routes/`).
+This document covers the startup sequence, root layout configuration, providers, and layout styling for the Expo Router app in `vendor/app/`. The same screens run on Android, iOS, and the web (Expo web, bundled by Metro).
 
 ---
 
 ## Universal Providers & Entry Architecture
 
-The vendor application initializes a unified provider hierarchy to ensure both native screens and web pages have access to:
+The vendor application initializes a unified provider hierarchy to ensure every screen (native or web) has access to:
 1. **QueryClientProvider**: TanStack React Query cache instance.
 2. **Session Store Rehydration**: Loading persisted credentials from `SecureStore` (native) or `AsyncStorage` (web).
 3. **Route Protection & Redirection**: Enforcing authentication state before entering vendor dashboards.
 
-### 1. Native / Expo Entry (`vendor/app/_layout.tsx`)
+### Root Layout (`vendor/app/_layout.tsx`)
 
 In the Expo Router setup, `vendor/app/_layout.tsx` serves as the root boundary:
 
@@ -61,46 +61,13 @@ export default function RootLayout() {
 
 ---
 
-### 2. Web / TanStack Start Entry (`vendor/src/routes/__root.tsx`)
-
-In TanStack Start, `src/routes/__root.tsx` serves as the root shell wrapping every web page:
-
-```tsx
-export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  component: RootComponent,
-});
-
-function RootComponent() {
-  const { session, hydrated } = useSession();
-  const router = useRouter();
-
-  useEffect(() => {
-    useSession.persist.rehydrate();
-  }, []);
-
-  return (
-    <div className="min-h-screen bg-[#F5F8F5] text-[#17211B]">
-      <header className="border-b border-[#E1E8E3] bg-white">
-        {/* Navigation bar with tab links and active store indicator */}
-      </header>
-      <main className="max-w-7xl mx-auto px-4 py-6">
-        <Outlet />
-      </main>
-      <Toaster richColors position="top-right" />
-    </div>
-  );
-}
-```
-
----
-
 ## Design System & Theme Tokens
 
 The vendor app implements a cohesive design system centered on high-contrast accessibility and clean typography:
 
 ### Color Palette
 
-Both targets share identical design tokens:
+Design tokens are defined in `vendor/src/native/palette.ts` and re-exported from `vendor/src/native/ui.tsx`:
 
 | Token | Hex | Role | Usage |
 |---|---|---|---|

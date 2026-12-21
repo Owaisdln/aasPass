@@ -60,6 +60,7 @@ export class UsersController {
   ): Promise<UserSessionResponseDto[]> {
     return this.usersService.getMySessions(
       currentUser.id,
+      currentUser.sessionId,
     );
   }
 
@@ -84,6 +85,7 @@ export class UsersController {
   ): Promise<void> {
     return this.usersService.revokeAllSessions(
       currentUser.id,
+      currentUser.sessionId,
     );
   }
 

@@ -3,6 +3,8 @@ export * from "./FloatingCartBar";
 export * from "./StockLabel";
 export * from "./QuantityControl";
 export * from "./ProductCard";
+export * from "./ProductImage";
+export * from "./OffersSection";
 export * from "./StoreCards";
 export * from "./CartSummary";
 export * from "./RepeatOrderCard";

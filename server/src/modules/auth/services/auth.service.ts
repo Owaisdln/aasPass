@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { UserStatus } from '@prisma/client';
+import { DeviceType, Prisma, UserStatus } from '@prisma/client';
 import { User } from '@supabase/supabase-js';
 import { JwtService } from '@nestjs/jwt';
 import { createHmac } from 'node:crypto';
@@ -13,6 +13,40 @@ import { createHmac } from 'node:crypto';
 import { CurrentUser } from '../../../common/identity/current-user.model';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { SupabaseService } from '../../../infrastructure/supabase/supabase.service';
+
+/** Request details used to label a login session (device, IP). */
+export type RequestClientInfo = { userAgent?: string; ipAddress?: string };
+
+const SESSION_TOUCH_MS = 5 * 60 * 1000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Reads the `session_id` claim from a Supabase access token. Only called
+ * after Supabase has verified the token, so decoding without re-checking the
+ * signature is safe here.
+ */
+export function readSupabaseSessionId(accessToken: string): string | null {
+  try {
+    const payload = JSON.parse(
+      Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
+    ) as { session_id?: unknown };
+    return typeof payload.session_id === 'string' && UUID_RE.test(payload.session_id)
+      ? payload.session_id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function guessDeviceType(userAgent: string | undefined): DeviceType {
+  const ua = (userAgent ?? '').toLowerCase();
+  if (/ipad|tablet/.test(ua)) return DeviceType.TABLET;
+  // React Native's HTTP clients (okhttp on Android, CFNetwork/Darwin on iOS)
+  // and mobile browsers.
+  if (/okhttp|cfnetwork|darwin|expo|android|iphone|mobile/.test(ua)) return DeviceType.MOBILE;
+  if (/windows|macintosh|linux|x11/.test(ua)) return DeviceType.DESKTOP;
+  return DeviceType.WEB;
+}
 
 @Injectable()
 export class AuthService {
@@ -23,7 +57,10 @@ export class AuthService {
     private readonly configService: ConfigService,
   ) {}
 
-  async authenticate(accessToken: string): Promise<CurrentUser> {
+  async authenticate(
+    accessToken: string,
+    client: RequestClientInfo = {},
+  ): Promise<CurrentUser> {
     if (accessToken.startsWith('demo.')) {
       return this.authenticateDemoSession(accessToken.slice('demo.'.length));
     }
@@ -56,7 +93,73 @@ export class AuthService {
       throw new UnauthorizedException('Your account has been blocked.');
     }
 
-    return this.toCurrentUser(applicationUser);
+    // Only active, non-deleted accounts may use the API (same rule as demo
+    // sessions). Inactive, unverified or deleted users are turned away.
+    if (
+      applicationUser.status !== UserStatus.ACTIVE ||
+      applicationUser.deletedAt
+    ) {
+      throw new UnauthorizedException('Your account is not active.');
+    }
+
+    const sessionId = readSupabaseSessionId(accessToken);
+    if (sessionId) {
+      await this.trackSession(applicationUser.id, sessionId, client);
+    }
+
+    return this.toCurrentUser(applicationUser, sessionId);
+  }
+
+  /**
+   * Records each Supabase login session in `user_sessions` (row id = the
+   * token's `session_id`) and rejects sessions the user has revoked, so
+   * "sign out this device" takes effect on the very next request.
+   */
+  private async trackSession(
+    userId: string,
+    sessionId: string,
+    client: RequestClientInfo,
+  ): Promise<void> {
+    const session = await this.prisma.userSession.findUnique({
+      where: { id: sessionId },
+    });
+
+    if (session) {
+      if (session.userId !== userId || session.revokedAt) {
+        throw new UnauthorizedException(
+          'This session has been signed out. Please sign in again.',
+        );
+      }
+      // Refresh "last active" at most every 5 minutes to avoid a write per request.
+      if (Date.now() - session.lastActivityAt.getTime() > SESSION_TOUCH_MS) {
+        await this.prisma.userSession.update({
+          where: { id: sessionId },
+          data: { lastActivityAt: new Date() },
+        });
+      }
+      return;
+    }
+
+    try {
+      await this.prisma.userSession.create({
+        data: {
+          id: sessionId,
+          userId,
+          deviceType: guessDeviceType(client.userAgent),
+          userAgent: client.userAgent?.slice(0, 1000) ?? null,
+          ipAddress: client.ipAddress?.slice(0, 45) ?? null,
+          createdBy: userId,
+        },
+      });
+    } catch (error) {
+      // Two first requests of the same session can race; the row exists now.
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== 'P2002'
+      ) {
+        throw error;
+      }
+    }
   }
 
   async listDemoUsers() {
@@ -159,7 +262,7 @@ export class AuthService {
       rolePermissions: { permission: { code: string } }[];
     };
     status: UserStatus;
-  }): CurrentUser {
+  }, sessionId: string | null = null): CurrentUser {
     return new CurrentUser(
       user.id,
       user.email,
@@ -168,6 +271,7 @@ export class AuthService {
       user.role.code,
       user.role.rolePermissions.map(({ permission }) => permission.code),
       user.status,
+      sessionId,
     );
   }
 

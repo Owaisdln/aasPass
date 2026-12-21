@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
+import { CouponsModule } from '../coupons/coupons.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 
 import { CartController } from './controllers/cart.controller';
@@ -14,6 +15,7 @@ import { OrdersService } from './services/orders.service';
   imports: [
     PrismaModule,
     AuthModule,
+    CouponsModule,
     RealtimeModule,
   ],
   controllers: [

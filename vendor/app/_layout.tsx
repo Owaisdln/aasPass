@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { ToastHost, showToast } from "../src/native/toast";
 import { OfflineBanner } from "../src/native/offline-banner";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { onUnauthorized } from "../src/features/vendor/api/client";
 import { hydrateConnection } from "../src/features/vendor/api/config";
 import { refreshSupabaseToken } from "../src/features/vendor/api/auth";
 import * as api from "../src/features/vendor/api/vendor";
@@ -43,6 +44,21 @@ export default function RootLayout() {
     };
   }, []);
 
+  // A saved login can expire (demo sessions last 12 hours) or be signed out
+  // elsewhere. When the server rejects it, sign out and go back to sign-in
+  // instead of leaving every screen showing an error.
+  useEffect(() => {
+    onUnauthorized(() => {
+      const { session, signOut } = useSession.getState();
+      if (session?.mode !== "live") return;
+      signOut();
+      queryClient.clear();
+      router.replace("/");
+      showToast("Please sign in again.", { tone: "info", title: "Your session expired" });
+    });
+    return () => onUnauthorized(null);
+  }, []);
+
   if (!ready) {
     return (
       <View
@@ -80,6 +96,7 @@ export default function RootLayout() {
         <Stack.Screen name="products/[productId]" />
         <Stack.Screen name="store/hours" />
         <Stack.Screen name="store/delivery" />
+        <Stack.Screen name="store/offers" />
       </Stack>
       <OfflineBanner />
       <ToastHost />

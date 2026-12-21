@@ -62,11 +62,14 @@ export class UsersService {
 
   async getMySessions(
     userId: string,
+    currentSessionId: string | null = null,
   ): Promise<UserSessionResponseDto[]> {
+    // Signed-out sessions are no longer useful to show.
     const sessions =
       await this.prisma.userSession.findMany({
         where: {
           userId,
+          revokedAt: null,
         },
         orderBy: {
           lastActivityAt: 'desc',
@@ -75,6 +78,7 @@ export class UsersService {
 
     return this.userSessionMapper.toResponseList(
       sessions,
+      currentSessionId,
     );
   }
 
@@ -112,13 +116,16 @@ export class UsersService {
     });
   }
 
+  /** Signs out every other device; the session making the request stays signed in. */
   async revokeAllSessions(
     userId: string,
+    keepSessionId: string | null = null,
   ): Promise<void> {
     await this.prisma.userSession.updateMany({
       where: {
         userId,
         revokedAt: null,
+        ...(keepSessionId ? { id: { not: keepSessionId } } : {}),
       },
       data: {
         revokedAt: new Date(),

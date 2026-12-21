@@ -40,9 +40,11 @@ export class SupabaseAuthGuard implements CanActivate {
       );
     }
 
-    request.user = await this.authService.authenticate(
-      accessToken,
-    );
+    const userAgent = request.headers['user-agent'];
+    request.user = await this.authService.authenticate(accessToken, {
+      ...(typeof userAgent === 'string' ? { userAgent } : {}),
+      ...(request.ip ? { ipAddress: String(request.ip) } : {}),
+    });
 
     return true;
   }

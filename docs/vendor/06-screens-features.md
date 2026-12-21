@@ -12,7 +12,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 1. Connect to Server Screen
 
-- **Routes**: `/connect` (`vendor/app/connect.tsx` and `vendor/src/routes/connect.tsx`)
+- **Routes**: `/connect` (`vendor/app/connect.tsx`)
 - **Access**: Accessible before signing in or via settings to configure API connectivity.
 
 ### Features
@@ -25,7 +25,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 2. Sign-In & Mode Selection Screen
 
-- **Routes**: `/` (`vendor/app/index.tsx` and `vendor/src/routes/index.tsx`)
+- **Routes**: `/` (`vendor/app/index.tsx`)
 
 ### Features
 - **Local Test Shops**: Login cards for Sharma Fresh Mart, Green Basket Market, and City Daily Needs start local sample sessions without requiring authentication services. Each shop has its own in-memory store, catalog, inventory, and orders.
@@ -36,7 +36,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 3. Store Profile & Management
 
-- **Routes**: `/(tabs)/store` (`vendor/app/(tabs)/store.tsx`) & `/store` (`vendor/src/routes/store.index.tsx`)
+- **Routes**: `/(tabs)/store` (`vendor/app/(tabs)/store.tsx`)
 
 ### Features
 - **Store Summary Header**: Displays store name, listing status, verification status, and open/closed indicator.
@@ -57,7 +57,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 4. Operating Hours Editor
 
-- **Routes**: `/store/hours` (`vendor/app/store/hours.tsx`) & `/store/hours` (`vendor/src/routes/store.hours.tsx`)
+- **Routes**: `/store/hours` (`vendor/app/store/hours.tsx`)
 
 ### Features
 - **7-Day Schedule Matrix**: Covers Monday through Sunday.
@@ -71,7 +71,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 5. Delivery Settings Editor
 
-- **Routes**: `/store/delivery` (`vendor/app/store/delivery.tsx`) & `/store/delivery` (`vendor/src/routes/store.delivery.tsx`)
+- **Routes**: `/store/delivery` (`vendor/app/store/delivery.tsx`)
 
 ### Features
 - **Service Availability Switches**:
@@ -89,7 +89,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 6. Products Catalog & Inventory List
 
-- **Routes**: `/(tabs)/products` (`vendor/app/(tabs)/products.tsx`) & `/products` (`vendor/src/routes/products.index.tsx`)
+- **Routes**: `/(tabs)/products` (`vendor/app/(tabs)/products.tsx`)
 
 ### Features
 - **Product Filtering & Search**: Instant client-side search by product name, category, or SKU.
@@ -104,7 +104,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 7. Add Product (Master Catalog Onboarding)
 
-- **Routes**: `/products/new` (`vendor/app/products/new.tsx`) & `/products/new` (`vendor/src/routes/products.new.tsx`)
+- **Routes**: `/products/new` (`vendor/app/products/new.tsx`)
 
 ### Features
 - **Master Catalog Selector**: Search picker pulling active items from `GET /catalog/master-products`.
@@ -124,7 +124,7 @@ This document provides a screen-by-screen breakdown of all features, user intera
 
 ## 8. Product Detail & OCC Inventory Adjustment
 
-- **Routes**: `/products/[productId]` (`vendor/app/products/[productId].tsx`) & `/products/:productId` (`vendor/src/routes/products.$productId.tsx`)
+- **Routes**: `/products/[productId]` (`vendor/app/products/[productId].tsx`)
 
 ### Features
 - **Photo Management**: Choose, preview, upload, replace, or remove a shop-specific product photo. Removal restores the shared catalogue image as the customer-facing fallback.
@@ -141,8 +141,8 @@ This document provides a screen-by-screen breakdown of all features, user intera
 ## 9. Orders Dashboard & Order Detail
 
 - **Routes**:
-  - Queue: `/(tabs)/orders` (`vendor/app/(tabs)/orders.tsx`) & `/orders` (`vendor/src/routes/orders.index.tsx`)
-  - Detail: `/orders/[orderId]` (`vendor/app/orders/[orderId].tsx`) & `/orders/:orderId` (`vendor/src/routes/orders.$orderId.tsx`)
+  - Queue: `/(tabs)/orders` (`vendor/app/(tabs)/orders.tsx`)
+  - Detail: `/orders/[orderId]` (`vendor/app/orders/[orderId].tsx`)
 
 ### Queue Features
 - **Status Filter Tabs**: `All`, `New` (Pending), `Packing` (Confirmed/Preparing), `Dispatched` (Out for Delivery/Ready for Pickup), `Completed`.

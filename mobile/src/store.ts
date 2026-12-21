@@ -44,7 +44,11 @@ type AppState = {
 
   // orders
   orders: DemoOrder[];
-  placeOrder: (fulfilment: "delivery" | "pickup", deliveryInstructions?: string) => Promise<string | null>;
+  placeOrder: (
+    fulfilment: "delivery" | "pickup",
+    deliveryInstructions?: string,
+    couponCode?: string,
+  ) => Promise<string | null>;
   cancelOrder: (orderId: string) => Promise<boolean>;
   respondToReplacement: (orderId: string, replacementId: string, accept: boolean) => Promise<void>;
   storeFeedback: Record<string, { rating: number; tags: string[]; comment: string }>;
@@ -204,7 +208,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   // --- orders -------------------------------------------------------------
   orders: [],
   storeFeedback: {},
-  placeOrder: async (fulfilment, deliveryInstructions) => {
+  placeOrder: async (fulfilment, deliveryInstructions, couponCode) => {
     const state = get();
     if (!state.cart.length || !state.cartStoreId) return null;
     if (!isBackendConfigured() || !state.isSignedIn) {
@@ -231,6 +235,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       addressId: selectedAddress.id,
       fulfillmentType,
       notes: deliveryInstructions,
+      ...(couponCode ? { couponCode } : {}),
     });
 
     const liveOrder: DemoOrder = {
