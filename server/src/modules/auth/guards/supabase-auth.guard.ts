@@ -1,3 +1,4 @@
+
 import {
   CanActivate,
   ExecutionContext,
@@ -18,11 +19,18 @@ export class SupabaseAuthGuard implements CanActivate {
   ): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
 
-    const authorization = request.headers.authorization;
+    const authorization: unknown =
+      request.headers?.authorization;
 
-    if (!authorization) {
+    if (authorization === undefined || authorization === null) {
       throw new UnauthorizedException(
         'Authorization header is missing.',
+      );
+    }
+
+    if (typeof authorization !== 'string') {
+      throw new UnauthorizedException(
+        'Invalid authorization header.',
       );
     }
 
@@ -34,17 +42,25 @@ export class SupabaseAuthGuard implements CanActivate {
 
     const accessToken = authorization.substring(7);
 
-    if (!accessToken) {
+    if (!accessToken.trim()) {
       throw new UnauthorizedException(
         'Access token is missing.',
       );
     }
 
     const userAgent = request.headers['user-agent'];
-    request.user = await this.authService.authenticate(accessToken, {
-      ...(typeof userAgent === 'string' ? { userAgent } : {}),
-      ...(request.ip ? { ipAddress: String(request.ip) } : {}),
-    });
+
+    request.user = await this.authService.authenticate(
+      accessToken,
+      {
+        ...(typeof userAgent === 'string'
+          ? { userAgent }
+          : {}),
+        ...(request.ip
+          ? { ipAddress: String(request.ip) }
+          : {}),
+      },
+    );
 
     return true;
   }

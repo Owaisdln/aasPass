@@ -5,6 +5,8 @@ node_modules/
 .env
 .env.*
 !.env.example
+!mobile/.env.testing.example
+!vendor/.env.testing.example
 
 # Prisma generated client
 generated/prisma/

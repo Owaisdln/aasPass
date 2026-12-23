@@ -1,10 +1,10 @@
+
 import {
   Injectable,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-
 import { DeviceType, Prisma, UserStatus } from '@prisma/client';
 import { User } from '@supabase/supabase-js';
 import { JwtService } from '@nestjs/jwt';
@@ -15,22 +15,47 @@ import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { SupabaseService } from '../../../infrastructure/supabase/supabase.service';
 
 /** Request details used to label a login session (device, IP). */
-export type RequestClientInfo = { userAgent?: string; ipAddress?: string };
+export type RequestClientInfo = {
+  userAgent?: string;
+  ipAddress?: string;
+};
 
 const SESSION_TOUCH_MS = 5 * 60 * 1000;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const CUSTOMER_ROLE = 'CUSTOMER';
+
+const applicationUserInclude = {
+  role: {
+    include: {
+      rolePermissions: {
+        include: {
+          permission: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.UserInclude;
+
+type ApplicationUser = Prisma.UserGetPayload<{
+  include: typeof applicationUserInclude;
+}>;
 
 /**
- * Reads the `session_id` claim from a Supabase access token. Only called
- * after Supabase has verified the token, so decoding without re-checking the
- * signature is safe here.
+ * Reads the session_id claim from a Supabase access token.
+ * This is only called after Supabase has verified the token signature.
  */
 export function readSupabaseSessionId(accessToken: string): string | null {
   try {
     const payload = JSON.parse(
-      Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
+      Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString(
+        'utf8',
+      ),
     ) as { session_id?: unknown };
-    return typeof payload.session_id === 'string' && UUID_RE.test(payload.session_id)
+
+    return typeof payload.session_id === 'string' &&
+      UUID_RE.test(payload.session_id)
       ? payload.session_id
       : null;
   } catch {
@@ -40,13 +65,24 @@ export function readSupabaseSessionId(accessToken: string): string | null {
 
 function guessDeviceType(userAgent: string | undefined): DeviceType {
   const ua = (userAgent ?? '').toLowerCase();
+
   if (/ipad|tablet/.test(ua)) return DeviceType.TABLET;
-  // React Native's HTTP clients (okhttp on Android, CFNetwork/Darwin on iOS)
-  // and mobile browsers.
-  if (/okhttp|cfnetwork|darwin|expo|android|iphone|mobile/.test(ua)) return DeviceType.MOBILE;
-  if (/windows|macintosh|linux|x11/.test(ua)) return DeviceType.DESKTOP;
+
+  if (/okhttp|cfnetwork|darwin|expo|android|iphone|mobile/.test(ua)) {
+    return DeviceType.MOBILE;
+  }
+
+  if (/windows|macintosh|linux|x11/.test(ua)) {
+    return DeviceType.DESKTOP;
+  }
+
   return DeviceType.WEB;
 }
+
+type VerifiedCustomerPhone = {
+  phone: string;
+  verifiedAt: Date;
+};
 
 @Injectable()
 export class AuthService {
@@ -65,36 +101,43 @@ export class AuthService {
       return this.authenticateDemoSession(accessToken.slice('demo.'.length));
     }
 
+    // Supabase validates the access token and returns the authoritative user.
     const supabaseUser =
       await this.supabaseService.verifyAccessToken(accessToken);
 
-    let applicationUser = await this.prisma.user.findUnique({
-      where: {
-        id: supabaseUser.id,
-      },
-      include: {
-        role: {
-          include: {
-            rolePermissions: {
-              include: {
-                permission: true,
-              },
-            },
-          },
+    let applicationUser: ApplicationUser | null =
+      await this.prisma.user.findUnique({
+        where: {
+          id: supabaseUser.id,
         },
-      },
-    });
+        include: applicationUserInclude,
+      });
 
     if (!applicationUser) {
       applicationUser = await this.syncUser(supabaseUser);
+    }
+
+    // Phone OTP is mandatory for customers, including existing accounts.
+    // Vendor/admin policies are intentionally not changed by this rule.
+    if (applicationUser.role.code === CUSTOMER_ROLE) {
+      const verifiedPhone = this.getVerifiedCustomerPhone(supabaseUser);
+
+      applicationUser = await this.syncCustomerPhoneVerification(
+        applicationUser,
+        verifiedPhone,
+      );
+    }
+
+    if (!applicationUser.role.isActive) {
+      throw new UnauthorizedException(
+        'Your account role is currently unavailable.',
+      );
     }
 
     if (applicationUser.status === UserStatus.BLOCKED) {
       throw new UnauthorizedException('Your account has been blocked.');
     }
 
-    // Only active, non-deleted accounts may use the API (same rule as demo
-    // sessions). Inactive, unverified or deleted users are turned away.
     if (
       applicationUser.status !== UserStatus.ACTIVE ||
       applicationUser.deletedAt
@@ -103,6 +146,7 @@ export class AuthService {
     }
 
     const sessionId = readSupabaseSessionId(accessToken);
+
     if (sessionId) {
       await this.trackSession(applicationUser.id, sessionId, client);
     }
@@ -111,9 +155,78 @@ export class AuthService {
   }
 
   /**
-   * Records each Supabase login session in `user_sessions` (row id = the
-   * token's `session_id`) and rejects sessions the user has revoked, so
-   * "sign out this device" takes effect on the very next request.
+   * Returns the verified phone number and its Supabase confirmation time.
+   * Never trusts a phone number supplied by the client application.
+   */
+  private getVerifiedCustomerPhone(
+    supabaseUser: User,
+  ): VerifiedCustomerPhone {
+    const phone = supabaseUser.phone?.trim();
+    const confirmedAt = supabaseUser.phone_confirmed_at;
+
+    if (!phone || !confirmedAt) {
+      throw new UnauthorizedException(
+        'Phone number verification is required. Please verify your phone number and sign in again.',
+      );
+    }
+
+    const verifiedAt = new Date(confirmedAt);
+
+    if (Number.isNaN(verifiedAt.getTime())) {
+      throw new UnauthorizedException(
+        'Phone verification could not be validated. Please verify your phone number again.',
+      );
+    }
+
+    return { phone, verifiedAt };
+  }
+
+  /**
+   * Synchronizes Supabase's verified customer phone into the aasPass user
+   * record. A unique-phone conflict must never silently link two accounts.
+   */
+  private async syncCustomerPhoneVerification(
+    applicationUser: ApplicationUser,
+    verifiedPhone: VerifiedCustomerPhone,
+  ): Promise<ApplicationUser> {
+    const alreadySynchronized =
+      applicationUser.phone === verifiedPhone.phone &&
+      applicationUser.phoneVerifiedAt?.getTime() ===
+        verifiedPhone.verifiedAt.getTime();
+
+    if (alreadySynchronized) {
+      return applicationUser;
+    }
+
+    try {
+      return await this.prisma.user.update({
+        where: { id: applicationUser.id },
+        data: {
+          phone: verifiedPhone.phone,
+          phoneVerifiedAt: verifiedPhone.verifiedAt,
+        },
+        include: applicationUserInclude,
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new UnauthorizedException(
+          'This phone number is already associated with another account. Please contact support.',
+        );
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Records each Supabase login session in user_sessions.
+   *
+   * The session ID comes from the verified Supabase token.
+   * Existing sessions are checked for ownership and revocation.
+   * Concurrent creation conflicts are re-read and validated.
    */
   private async trackSession(
     userId: string,
@@ -125,18 +238,15 @@ export class AuthService {
     });
 
     if (session) {
-      if (session.userId !== userId || session.revokedAt) {
-        throw new UnauthorizedException(
-          'This session has been signed out. Please sign in again.',
-        );
-      }
-      // Refresh "last active" at most every 5 minutes to avoid a write per request.
+      this.assertSessionUsable(session, userId);
+
       if (Date.now() - session.lastActivityAt.getTime() > SESSION_TOUCH_MS) {
         await this.prisma.userSession.update({
           where: { id: sessionId },
           data: { lastActivityAt: new Date() },
         });
       }
+
       return;
     }
 
@@ -152,18 +262,41 @@ export class AuthService {
         },
       });
     } catch (error) {
-      // Two first requests of the same session can race; the row exists now.
       if (
         !(error instanceof Prisma.PrismaClientKnownRequestError) ||
         error.code !== 'P2002'
       ) {
         throw error;
       }
+
+      const racedSession = await this.prisma.userSession.findUnique({
+        where: { id: sessionId },
+      });
+
+      if (!racedSession) {
+        throw new UnauthorizedException(
+          'Unable to validate this session. Please sign in again.',
+        );
+      }
+
+      this.assertSessionUsable(racedSession, userId);
+    }
+  }
+
+  private assertSessionUsable(
+    session: { userId: string; revokedAt: Date | null },
+    userId: string,
+  ): void {
+    if (session.userId !== userId || session.revokedAt) {
+      throw new UnauthorizedException(
+        'This session has been signed out. Please sign in again.',
+      );
     }
   }
 
   async listDemoUsers() {
     this.assertDemoMode();
+
     return this.prisma.user.findMany({
       where: {
         email: { endsWith: '@aaspass.test' },
@@ -182,12 +315,15 @@ export class AuthService {
 
   async createDemoSession(email: string) {
     this.assertDemoMode();
+
     const normalizedEmail = email.trim().toLowerCase();
+
     if (!normalizedEmail.endsWith('@aaspass.test')) {
       throw new UnauthorizedException(
         'Choose an active demo account from the list.',
       );
     }
+
     const user = await this.prisma.user.findFirst({
       where: {
         email: normalizedEmail,
@@ -196,6 +332,7 @@ export class AuthService {
       },
       select: { id: true, email: true },
     });
+
     if (!user) {
       throw new UnauthorizedException(
         'Choose an active demo account from the list.',
@@ -211,6 +348,7 @@ export class AuthService {
         expiresIn: '12h',
       },
     );
+
     return {
       access_token: `demo.${token}`,
       token_type: 'bearer',
@@ -219,10 +357,13 @@ export class AuthService {
     };
   }
 
-  private async authenticateDemoSession(token: string): Promise<CurrentUser> {
+  private async authenticateDemoSession(
+    token: string,
+  ): Promise<CurrentUser> {
     this.assertDemoMode();
 
     let payload: { sub?: string; demo?: boolean };
+
     try {
       payload = await this.jwtService.verifyAsync(token, {
         secret: this.demoSigningSecret(),
@@ -232,37 +373,31 @@ export class AuthService {
     } catch {
       throw new UnauthorizedException('Invalid or expired demo session.');
     }
+
     if (!payload.demo || !payload.sub) {
       throw new UnauthorizedException('Invalid demo session.');
     }
 
     const user = await this.prisma.user.findFirst({
-      where: { id: payload.sub, status: UserStatus.ACTIVE, deletedAt: null },
-      include: {
-        role: {
-          include: {
-            rolePermissions: { include: { permission: true } },
-          },
-        },
+      where: {
+        id: payload.sub,
+        status: UserStatus.ACTIVE,
+        deletedAt: null,
       },
+      include: applicationUserInclude,
     });
-    if (!user) {
+
+    if (!user || !user.role.isActive) {
       throw new UnauthorizedException('Demo account is no longer active.');
     }
+
     return this.toCurrentUser(user);
   }
 
-  private toCurrentUser(user: {
-    id: string;
-    email: string | null;
-    phone: string | null;
-    roleId: string;
-    role: {
-      code: string;
-      rolePermissions: { permission: { code: string } }[];
-    };
-    status: UserStatus;
-  }, sessionId: string | null = null): CurrentUser {
+  private toCurrentUser(
+    user: ApplicationUser,
+    sessionId: string | null = null,
+  ): CurrentUser {
     return new CurrentUser(
       user.id,
       user.email,
@@ -285,15 +420,24 @@ export class AuthService {
     const serviceRoleKey = this.configService.getOrThrow<string>(
       'supabase.serviceRoleKey',
     );
+
     return createHmac('sha256', serviceRoleKey)
       .update('aaspass-development-demo-session-v1')
       .digest('hex');
   }
 
-  private async syncUser(supabaseUser: User) {
+  /**
+   * Creates a first-time customer only after Supabase phone verification.
+   * If concurrent requests create the same user, re-read that exact user.
+   * A phone/email conflict with a different account is not treated as success.
+   */
+  private async syncUser(supabaseUser: User): Promise<ApplicationUser> {
+    const verifiedPhone = this.getVerifiedCustomerPhone(supabaseUser);
+
     const customerRole = await this.prisma.role.findFirst({
       where: {
-        code: 'CUSTOMER',
+        code: CUSTOMER_ROLE,
+        isActive: true,
       },
       include: {
         rolePermissions: {
@@ -305,36 +449,62 @@ export class AuthService {
     });
 
     if (!customerRole) {
-      throw new NotFoundException('Default customer role not found.');
+      throw new NotFoundException(
+        'An active default customer role was not found.',
+      );
     }
 
-    return this.prisma.user.create({
-      data: {
-        id: supabaseUser.id,
-        email: supabaseUser.email || null,
-        phone: supabaseUser.phone || null,
-        firstName:
-          (supabaseUser.user_metadata?.first_name as string) ||
-          (supabaseUser.user_metadata?.firstName as string) ||
-          '',
-        lastName:
-          (supabaseUser.user_metadata?.last_name as string) ||
-          (supabaseUser.user_metadata?.lastName as string) ||
-          '',
-        status: UserStatus.ACTIVE,
-        roleId: customerRole.id,
-      },
-      include: {
-        role: {
-          include: {
-            rolePermissions: {
-              include: {
-                permission: true,
-              },
-            },
-          },
+    try {
+      return await this.prisma.user.create({
+        data: {
+          id: supabaseUser.id,
+          email: supabaseUser.email || null,
+          phone: verifiedPhone.phone,
+          phoneVerifiedAt: verifiedPhone.verifiedAt,
+          firstName:
+            (supabaseUser.user_metadata?.first_name as string) ||
+            (supabaseUser.user_metadata?.firstName as string) ||
+            '',
+          lastName:
+            (supabaseUser.user_metadata?.last_name as string) ||
+            (supabaseUser.user_metadata?.lastName as string) ||
+            '',
+          status: UserStatus.ACTIVE,
+          roleId: customerRole.id,
         },
-      },
-    });
+        include: applicationUserInclude,
+      });
+    } catch (error) {
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== 'P2002'
+      ) {
+        throw error;
+      }
+
+      // A concurrent first login may have inserted this same Supabase user.
+      const racedUser = await this.prisma.user.findUnique({
+        where: { id: supabaseUser.id },
+        include: applicationUserInclude,
+      });
+
+      // If this ID does not exist, the conflict may be another account's
+      // unique phone/email. Preserve the original database error.
+      if (!racedUser) {
+        throw error;
+      }
+
+      if (
+        racedUser.role.code !== CUSTOMER_ROLE ||
+        !racedUser.role.isActive ||
+        racedUser.phone !== verifiedPhone.phone
+      ) {
+        throw new UnauthorizedException(
+          'Unable to safely complete customer account provisioning.',
+        );
+      }
+
+      return racedUser;
+    }
   }
 }
